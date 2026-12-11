@@ -375,7 +375,8 @@ impl AnvilState<UdevData> {
                     &mut self.backend_data.gpus,
                     compositor.surface(),
                 )
-            });
+            })
+            .map(|feedback| share_surface_feedback(&mut self.backend_data.dmabuf_feedbacks, feedback));
 
             let restore = reused.then(|| output.clone());
             let surface = SurfaceData {

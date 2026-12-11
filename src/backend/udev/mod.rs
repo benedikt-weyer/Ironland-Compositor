@@ -92,7 +92,10 @@ use smithay::{
     },
     wayland::{
         compositor,
-        dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        dmabuf::{
+            DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState,
+            ImportNotifier,
+        },
         drm_lease::{
             DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState,
             LeaseRejected,
@@ -193,6 +196,9 @@ pub struct UdevData {
     pub session: LibSeatSession,
     dh: DisplayHandle,
     dmabuf_state: Option<(DmabufState, DmabufGlobal)>,
+    /// Every distinct dmabuf feedback handed out so far, so equal ones share
+    /// one `Arc` (see [`share_feedback`]).
+    dmabuf_feedbacks: Vec<DmabufFeedback>,
     syncobj_state: Option<DrmSyncobjState>,
     primary_gpu: DrmNode,
     gpus: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
@@ -413,6 +419,7 @@ pub fn run_udev() {
     let data = UdevData {
         dh: display_handle.clone(),
         dmabuf_state: None,
+        dmabuf_feedbacks: Vec::new(),
         syncobj_state: None,
         session,
         primary_gpu,
@@ -617,6 +624,7 @@ pub fn run_udev() {
     let default_feedback = DmabufFeedbackBuilder::new(primary_gpu.dev_id(), dmabuf_formats)
         .build()
         .unwrap();
+    state.backend_data.dmabuf_feedbacks.push(default_feedback.clone());
     let mut dmabuf_state = DmabufState::new();
     let global = dmabuf_state.create_global_with_default_feedback::<AnvilState<UdevData>>(
         &display_handle,
@@ -624,15 +632,20 @@ pub fn run_udev() {
     );
     state.backend_data.dmabuf_state = Some((dmabuf_state, global));
 
-    let gpus = &mut state.backend_data.gpus;
-    state
-        .backend_data
-        .backends
-        .iter_mut()
-        .for_each(|(node, backend_data)| {
-            // Update the per drm surface dmabuf feedback
-            backend_data.surfaces.values_mut().for_each(|surface_data| {
-                surface_data.dmabuf_feedback = surface_data.dmabuf_feedback.take().or_else(|| {
+    let UdevData {
+        gpus,
+        backends,
+        dmabuf_feedbacks,
+        ..
+    } = &mut state.backend_data;
+    backends.iter_mut().for_each(|(node, backend_data)| {
+        // Update the per drm surface dmabuf feedback; ones built before the
+        // default existed are shared with it now.
+        backend_data.surfaces.values_mut().for_each(|surface_data| {
+            surface_data.dmabuf_feedback = surface_data
+                .dmabuf_feedback
+                .take()
+                .or_else(|| {
                     surface_data.drm_output.with_compositor(|compositor| {
                         get_surface_dmabuf_feedback(
                             primary_gpu,
@@ -642,9 +655,10 @@ pub fn run_udev() {
                             compositor.surface(),
                         )
                     })
-                });
-            });
+                })
+                .map(|feedback| share_surface_feedback(dmabuf_feedbacks, feedback));
         });
+    });
 
     // Expose syncobj protocol if supported by primary GPU
     if let Some(primary_node) = state
@@ -963,6 +977,33 @@ enum DeviceAddError {
     NoRenderNode,
     #[error("Primary GPU is missing")]
     PrimaryGpuMissing,
+}
+
+/// `feedback`, or an earlier one with the same contents.
+///
+/// Equal feedbacks must be the same `Arc`: smithay's
+/// `SurfaceDmabufFeedbackState::set_feedback` only skips its deep comparison
+/// (every format and modifier of the GPU, hundreds of them) when the pointers
+/// match, and doesn't store a replacement with equal contents. Two equal
+/// copies - the global default and an output's render feedback, or the same
+/// feedback built for two outputs - were therefore compared in full for
+/// every surface on every repaint, a third of the compositor's CPU time.
+fn share_feedback(known: &mut Vec<DmabufFeedback>, feedback: DmabufFeedback) -> DmabufFeedback {
+    if let Some(existing) = known.iter().find(|existing| **existing == feedback) {
+        return existing.clone();
+    }
+    known.push(feedback.clone());
+    feedback
+}
+
+fn share_surface_feedback(
+    known: &mut Vec<DmabufFeedback>,
+    feedback: SurfaceDmabufFeedback,
+) -> SurfaceDmabufFeedback {
+    SurfaceDmabufFeedback {
+        render_feedback: share_feedback(known, feedback.render_feedback),
+        scanout_feedback: share_feedback(known, feedback.scanout_feedback),
+    }
 }
 
 fn get_surface_dmabuf_feedback(
