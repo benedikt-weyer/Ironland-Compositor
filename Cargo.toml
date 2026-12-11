@@ -1,5 +1,5 @@
 [workspace]
-members = ["ironland-config", "ironlandctl"]
+members = ["ironland-config", "ironlandctl", "gui-settings"]
 # `cargo build`/`cargo test` with no `-p`/`--workspace` only builds the
 # default members; since this manifest is both the workspace root and the
 # `ironland-compositor` package, that would otherwise mean just the

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`ironland-compositor` is a Wayland compositor built on [Smithay](https://github.com/Smithay/smithay) (git dependency, pinned by rev in `Cargo.toml`), originally derived from Smithay's `anvil` example (`AnvilState` in `src/state/mod.rs`). It's designed to pair with a companion shell called molunga-shell (built on Quickshell), and ships two small companion binaries plus a Go settings GUI alongside the compositor itself.
+`ironland-compositor` is a Wayland compositor built on [Smithay](https://github.com/Smithay/smithay) (git dependency, pinned by rev in `Cargo.toml`), originally derived from Smithay's `anvil` example (`AnvilState` in `src/state/mod.rs`). It's designed to pair with a companion shell called molunga-shell (built on Quickshell), and ships small companion binaries, the `ironlandctl` CLI and a settings GUI alongside the compositor itself.
 
 The repo is developed inside a Nix flake / direnv environment (`.envrc` runs `use flake` and adds `scripts/` to `PATH`).
 
@@ -19,11 +19,11 @@ Enter the dev shell first (direnv does this automatically via `.envrc`; otherwis
 - `cargo build` / `cargo run -- --winit` / `cargo run -- --tty-udev` — standard cargo entry points; `--winit` nests the compositor in an existing session (development), `--tty-udev` runs standalone on a tty via DRM/KMS + libinput.
 - `cargo test` — unit tests live inline (`#[cfg(test)]`) in `src/config.rs`, `src/wallpaper.rs`, `src/ui/launcher.rs`, `src/shell/workspace.rs`, `src/shell/session_restore.rs`, `src/protocols/xdg_session.rs`, `src/shell/vm.rs`, `src/shell/vm_state.rs`, `src/shell/vm_gateway.rs`, `src/shell/vm_tor.rs`, `src/ui/vm_overview.rs`, `src/render/vm_badge.rs`. Run a single test with `cargo test <name>`.
 - `cargo clippy` / `cargo fmt` — both `clippy` and `rustfmt` are provided by `devShells.default` in `flake.nix`.
-- `nix build .#default` — builds the compositor via crane (`packages.default` in `flake.nix`); `nix build .#settings-gui` builds the Go GUI.
+- `nix build .#default` — builds the compositor via crane (`packages.default` in `flake.nix`); `nix build .#settings-gui` builds the settings GUI (its own crane build, so the compositor's never pulls in iced).
 
-### `gui-settings/` (separate Go module)
+### `gui-settings/` (settings GUI)
 
-A standalone Fyne GUI for editing the compositor's TOML config (`ironland-compositor/gui-settings` module, Go 1.26). It has its own devshell: `nix develop .#settings-gui` (sets `GOFLAGS=-tags=wayland`, required for Fyne's native-Wayland glfw backend — don't drop that tag when invoking `go build`/`go test` outside the devshell). From within `gui-settings/`: `go test ./...`, `go test -run TestName ./...`. Note `gui-settings` (the built binary name) is gitignored — don't confuse it with the source directory of the same name.
+An iced 0.14 app (binary `gui-settings`, workspace member but not a default member, so plain `cargo build` skips it) for editing the compositor's config. Run it with `cargo run -p gui-settings`, test with `cargo test -p gui-settings`. It links `ironland-config` with the `tools` feature directly: reads with `Config::try_load` and saves with `ironland_config::edit::save` (`toml_edit`, keeps comments and every table it doesn't manage; refuses to save when the file failed to parse). Layout: `fields.rs` is the table of plain settings (`Field`: label, kind, get/set on `FullConfig`), from which `pages.rs` sections, per-row resets and the page reset are all built; `shortcuts.rs` and `monitors.rs` (+ `diagram.rs`, the canvas for dragging monitors) are the two pages with dynamic rows. Inputs keep a text draft while it isn't valid; the config only ever holds valid values. A setting that the GUI edits must also be written by `edit::write_full`, which `edit::tests::every_managed_setting_round_trips` checks.
 
 There is no CI config in this repo (no `.github/workflows`); the closest thing is `nix flake check`-style building via the flake outputs above.
 
@@ -80,5 +80,5 @@ These three `sync`/`fire`/`check` entry points (`ext_workspace`, `foreign_toplev
 ### Nix packaging (`flake.nix`, `nix/module.nix`)
 
 - `packages.default` builds the compositor via crane, wraps `Xwayland` onto `PATH` (Smithay's `XWayland::spawn` looks it up by bare name), and installs the portal registration files described above.
-- `packages.settings-gui` builds the Go GUI via `buildGoModule`, tagged `wayland` so Fyne's glfw backend doesn't require `DISPLAY`.
+- `packages.settings-gui` builds `gui-settings` via crane (`--package gui-settings`, own dependency cache) and wraps it with the libraries winit/wgpu `dlopen` (Wayland, xkbcommon, Vulkan/GL, X11) plus `gsettings` and `wayland-info` on `PATH`. The package and binary names are what downstream NixOS configs reference; keep them.
 - A VM configuration (`nixosConfigurations.compositor-vm`) autostarts the compositor as user `dev`, driven by `scripts/run-vm`.

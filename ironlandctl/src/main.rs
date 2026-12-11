@@ -1,8 +1,7 @@
 //! `ironlandctl`: read and edit ironland-compositor's `config.toml` from the
-//! command line, covering every setting the `gui-settings` Fyne app exposes.
+//! command line, covering every setting the `gui-settings` app exposes.
 //! See `README.md` (in this directory) for the full command reference.
 
-mod full;
 mod outputs;
 mod paths;
 mod session;
@@ -334,7 +333,7 @@ fn outputs_command(explicit: &Option<PathBuf>, command: &OutputsCommand) -> Resu
             Ok(())
         }
         OutputsCommand::Detect { json } => {
-            let detected = outputs::detect()?;
+            let detected = outputs::detect().map_err(anyhow::Error::msg)?;
             if *json {
                 println!("{}", serde_json::to_string_pretty(&detected)?);
                 return Ok(());
@@ -372,7 +371,7 @@ fn apply(explicit: &Option<PathBuf>, no_apply_live: bool) -> Result<()> {
 
     let path = paths::write_path(explicit)?;
     let mut doc = paths::load_doc(&path)?;
-    full::write(&mut doc, &full);
+    ironland_config::edit::write_full(&mut doc, &full);
     paths::write_atomic(&path, &doc.to_string())?;
 
     if !no_apply_live {

@@ -1,0 +1,17 @@
+[package]
+name = "gui-settings"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Settings window for ironland-compositor's config.toml."
+
+[[bin]]
+name = "gui-settings"
+path = "src/main.rs"
+
+[dependencies]
+ironland-config = { path = "../ironland-config", features = ["tools"] }
+iced = { version = "0.14", features = ["canvas"] }
+iconflow = { version = "1", features = ["pack-lucide"] }
+# File picker for the wallpaper, through the XDG desktop portal.
+rfd = "0.18"

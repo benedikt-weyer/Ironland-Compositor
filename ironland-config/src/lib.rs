@@ -16,11 +16,23 @@
 //!
 //! This crate is deliberately free of any Wayland/smithay dependency so it
 //! can be shared, as a lightweight build, between the compositor itself,
-//! `ironlandctl`, and (indirectly, via `ironlandctl`) the Go settings GUI.
-//! Anything that needs a keysym or geometry type - parsing a keybinding
-//! spec into a modifiers+keysym pair, resolving an output's on-screen
-//! position - lives in the compositor crate's own `src/keybindings.rs`
-//! instead, built on top of the plain-data types here.
+//! `ironlandctl`, and the settings GUI (`gui-settings`). Anything that needs
+//! a keysym or geometry type - parsing a keybinding spec into a
+//! modifiers+keysym pair, resolving an output's on-screen position - lives
+//! in the compositor crate's own `src/keybindings.rs` instead, built on top
+//! of the plain-data types here.
+//!
+//! The `tools` feature adds what only the two editors need, not the
+//! compositor: writing a config back into `config.toml` without losing the
+//! user's comments ([`edit`]), listing connected monitors ([`detect`]) and
+//! listing `systemd --user` services ([`units`]).
+
+#[cfg(feature = "tools")]
+pub mod detect;
+#[cfg(feature = "tools")]
+pub mod edit;
+#[cfg(feature = "tools")]
+pub mod units;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -1130,51 +1142,52 @@ impl Config {
                 }
             };
 
-            let raw: RawConfig = match toml::from_str(&contents) {
-                Ok(raw) => raw,
-                Err(err) => {
-                    return Err(format!("failed to parse {}: {err}", path.display()));
-                }
+            return match Self::from_toml(&contents) {
+                Ok(config) => Ok((config, Some(path))),
+                Err(err) => Err(format!("failed to parse {}: {err}", path.display())),
             };
-
-            let mut shortcuts = default_shortcuts();
-            shortcuts.extend(raw.shortcuts);
-
-            let mut gestures = default_gestures();
-            gestures.extend(raw.gestures);
-
-            return Ok((
-                Config {
-                    keyboard: raw.keyboard,
-                    terminal: raw.terminal.unwrap_or_else(default_terminal),
-                    browser: raw.browser.unwrap_or_else(default_browser),
-                    file_manager: raw.file_manager.unwrap_or_else(default_file_manager),
-                    top_bar: raw.top_bar,
-                    wallpaper: raw.wallpaper,
-                    blur: raw.blur,
-                    corners: raw.corners,
-                    gaps: raw.gaps,
-                    border: raw.border,
-                    cursor: raw.cursor,
-                    focus: raw.focus,
-                    lock: raw.lock,
-                    session: raw.session,
-                    session_restore: raw.session_restore,
-                    vm: raw.vm,
-                    performance: raw.performance,
-                    cinema: raw.cinema,
-                    key_tracker: raw.key_tracker,
-                    shortcuts,
-                    gestures,
-                    outputs: raw.outputs,
-                    workspaces: raw.workspaces,
-                    window_animations: raw.window_animations,
-                },
-                Some(path),
-            ));
         }
 
         Ok((Config::default(), None))
+    }
+
+    /// Parses the contents of a config file, merged over the built-in
+    /// defaults exactly as [`Config::try_load`] does for the file it finds.
+    pub fn from_toml(contents: &str) -> Result<Config, toml::de::Error> {
+        let raw: RawConfig = toml::from_str(contents)?;
+
+        let mut shortcuts = default_shortcuts();
+        shortcuts.extend(raw.shortcuts);
+
+        let mut gestures = default_gestures();
+        gestures.extend(raw.gestures);
+
+        Ok(Config {
+            keyboard: raw.keyboard,
+            terminal: raw.terminal.unwrap_or_else(default_terminal),
+            browser: raw.browser.unwrap_or_else(default_browser),
+            file_manager: raw.file_manager.unwrap_or_else(default_file_manager),
+            top_bar: raw.top_bar,
+            wallpaper: raw.wallpaper,
+            blur: raw.blur,
+            corners: raw.corners,
+            gaps: raw.gaps,
+            border: raw.border,
+            cursor: raw.cursor,
+            focus: raw.focus,
+            lock: raw.lock,
+            session: raw.session,
+            session_restore: raw.session_restore,
+            vm: raw.vm,
+            performance: raw.performance,
+            cinema: raw.cinema,
+            key_tracker: raw.key_tracker,
+            shortcuts,
+            gestures,
+            outputs: raw.outputs,
+            workspaces: raw.workspaces,
+            window_animations: raw.window_animations,
+        })
     }
 
     /// Settings for the output named `name`, or the all-default settings
@@ -1202,16 +1215,22 @@ impl AppearanceSettings {
             let Ok(contents) = fs::read_to_string(&path) else {
                 continue;
             };
-            #[derive(Deserialize, Default)]
-            #[serde(default)]
-            struct WithAppearance {
-                appearance: AppearanceSettings,
-            }
-            return toml::from_str::<WithAppearance>(&contents)
-                .map(|w| w.appearance)
-                .unwrap_or_default();
+            return Self::from_toml(&contents);
         }
         AppearanceSettings::default()
+    }
+
+    /// The `[appearance]` table of a config file's contents; defaults if it
+    /// is missing or the file doesn't parse.
+    pub fn from_toml(contents: &str) -> AppearanceSettings {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct WithAppearance {
+            appearance: AppearanceSettings,
+        }
+        toml::from_str::<WithAppearance>(contents)
+            .map(|w| w.appearance)
+            .unwrap_or_default()
     }
 }
 

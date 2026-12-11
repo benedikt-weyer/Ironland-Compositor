@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 /// Points reads at `path` instead of the normal search path, for the rest of
 /// this process. Safe to call once, early in `main`, before any other
@@ -35,47 +35,13 @@ pub fn write_path(explicit: &Option<PathBuf>) -> Result<PathBuf> {
 }
 
 /// Atomically writes `contents` to `path`, creating its parent directory if
-/// needed. Atomic replacement ensures the compositor's live-reload watcher
-/// never observes a partially written file.
+/// needed (see [`ironland_config::edit::write_atomic`]).
 pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
-    let dir = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-
-    let unique = format!(
-        "{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default()
-    );
-    let tmp_path = dir.join(format!(
-        ".{}.tmp.{unique}",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("config.toml")
-    ));
-
-    std::fs::write(&tmp_path, contents)
-        .with_context(|| format!("writing {}", tmp_path.display()))?;
-    std::fs::rename(&tmp_path, path).with_context(|| {
-        let _ = std::fs::remove_file(&tmp_path);
-        format!("replacing {}", path.display())
-    })?;
-    Ok(())
+    ironland_config::edit::write_atomic(path, contents).map_err(anyhow::Error::msg)
 }
 
 /// Reads `path` as a [`toml_edit::DocumentMut`], defaulting to an empty
 /// document if it doesn't exist yet.
 pub fn load_doc(path: &Path) -> Result<toml_edit::DocumentMut> {
-    match std::fs::read_to_string(path) {
-        Ok(contents) => contents
-            .parse::<toml_edit::DocumentMut>()
-            .with_context(|| format!("parsing {}", path.display())),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(toml_edit::DocumentMut::new()),
-        Err(err) => bail!("reading {}: {err}", path.display()),
-    }
+    ironland_config::edit::load_doc(path).map_err(anyhow::Error::msg)
 }

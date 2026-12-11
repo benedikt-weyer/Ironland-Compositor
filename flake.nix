@@ -70,29 +70,37 @@
           src = craneLib.cleanCargoSource ./.;
         });
 
-        # Fyne (the GUI toolkit `gui-settings` uses) is a cgo package: it
-        # links against GL and, on X11, Xlib/Xcursor/Xrandr/Xinerama/Xi/
-        # Xxf86vm; Wayland/xkbcommon cover running it as a native Wayland
-        # client instead. All of that has to be on hand at both build and
-        # run time, hence buildInputs (not just nativeBuildInputs).
-        guiSettingsBuildInputs = with pkgs; [
+        # Libraries the settings GUI (`gui-settings/`, iced) loads at run time:
+        # winit/wgpu `dlopen` the Wayland, xkbcommon, Vulkan/GL and (as a
+        # fallback) X11 client libraries rather than linking them, so no
+        # RPATH covers them.
+        guiSettingsRuntimeLibs = with pkgs; [
           libGL
-          libglvnd
           libxkbcommon
+          vulkan-loader
           wayland
           libx11
           libxcursor
-          libxrandr
-          libxinerama
           libxi
-          libxxf86vm
+          libxrandr
         ];
+        # Its own crane build of just that crate, so the compositor's build
+        # (and its dependency cache) never pulls in iced/wgpu.
+        guiSettingsArgs = {
+          pname = "ironland-compositor-settings-gui";
+          version = "0.1.0";
+          src = craneLib.cleanCargoSource ./.;
+          cargoExtraArgs = "--locked --package gui-settings";
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.wayland pkgs.libxkbcommon ];
+        };
+        guiSettingsArtifacts = craneLib.buildDepsOnly guiSettingsArgs;
+
         # The real build needs the full source: `resources/*` is pulled in via
         # `include_bytes!`, which `cleanCargoSource` above would strip. This
         # workspace's `default-members` (see Cargo.toml) means a plain
         # `cargo build` here also produces `ironlandctl` alongside
-        # `ironland-compositor` itself, so `settings-gui` below can put it
-        # on its own PATH.
+        # `ironland-compositor` itself.
         compositorPackage = craneLib.buildPackage (commonArgs // {
           src = craneLib.path ./.;
           inherit cargoArtifacts;
@@ -181,32 +189,18 @@
       {
         packages.default = compositorPackage;
 
-        packages.settings-gui = pkgs.buildGoModule {
-          pname = "ironland-compositor-settings-gui";
-          version = "0.1.0";
-          src = ./gui-settings;
-          vendorHash = "sha256-IhRYaTLleaHKfqmicA8rYOdiEW41J7CxLIWKld4Ez0Q=";
-          nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
-          buildInputs = guiSettingsBuildInputs;
-          # Fyne's default glfw backend is X11-only unless told otherwise,
-          # and it never looks at WAYLAND_DISPLAY, so without this tag it
-          # fails with "x11: DISPLAY is missing" even run from a terminal
-          # inside the Wayland session (XWayland now runs, but DISPLAY is
-          # only set for clients the compositor itself launches - see
-          # `apply_envs` in `src/launcher.rs` - not for this settings-gui,
-          # which is meant to work regardless of how it's started). This tag
-          # switches go-gl/glfw to its native Wayland backend instead.
-          tags = [ "wayland" ];
-          # The appearance tab's dark-mode toggle shells out to `gsettings`
-          # (see gui-settings/appearance.go) rather than linking against
-          # glib, so it just needs the binary on PATH. Loading/saving
-          # settings themselves now shells out to `ironlandctl` (see
-          # ironlandctl.go) instead of reading/writing config.toml directly,
-          # so that needs to be on PATH too.
+        packages.settings-gui = craneLib.buildPackage (guiSettingsArgs // {
+          cargoArtifacts = guiSettingsArtifacts;
+          nativeBuildInputs = guiSettingsArgs.nativeBuildInputs ++ [ pkgs.makeWrapper ];
+          # The dark-mode switch runs `gsettings`, the Monitors page runs
+          # `wayland-info` and the Session page `systemctl --user`, all by
+          # bare name (systemctl is expected from the running system).
           postFixup = ''
-            wrapProgram $out/bin/gui-settings --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.glib pkgs.wayland-utils compositorPackage ]}
+            wrapProgram $out/bin/gui-settings \
+              --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath guiSettingsRuntimeLibs} \
+              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.glib pkgs.wayland-utils ]}
           '';
-        };
+        });
 
         devShells.default = pkgs.mkShell (bindgenEnv // {
           packages = with pkgs; [
@@ -225,7 +219,9 @@
           ] ++ nativeBuildInputs ++ buildInputs;
 
           RUST_SRC_PATH = "${pkgs.rust.packages.stable.rustPlatform.rustLibSrc}";
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath buildInputs;
+          # `buildInputs` for the compositor; the rest so `cargo run -p
+          # gui-settings` finds what iced loads at run time.
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (buildInputs ++ guiSettingsRuntimeLibs);
           # On a machine with a vendor GPU driver (NVIDIA, here) the running
           # NixOS system normally exports __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS
           # pointing at /run/opengl-driver/share/egl/egl_external_platform.d,
@@ -245,19 +241,6 @@
           '';
         });
 
-        devShells.settings-gui = pkgs.mkShell {
-          packages = [ pkgs.go pkgs.gopls pkgs.pkg-config ] ++ guiSettingsBuildInputs;
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath guiSettingsBuildInputs;
-          # See devShells.default above for why this is needed.
-          shellHook = ''
-            export __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS="/run/opengl-driver/share/egl/egl_external_platform.d''${__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS:+:$__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS}"
-          '';
-          # See the `tags` comment on packages.settings-gui: this always
-          # needs glfw's native-Wayland backend. GOFLAGS applies the tag to
-          # `go build`/`go run`/`go test` here without having to remember
-          # `-tags wayland` each time.
-          GOFLAGS = "-tags=wayland";
-        };
       })) // {
       nixosModules.default = import ./nix/module.nix;
 
@@ -406,8 +389,8 @@
               # Build molunga-shell's own flake and add its package here to
               # exercise it in this VM.
               # Gives the launcher (and molunga-shell's dock) a
-              # "Compositor Settings" entry for the Fyne GUI above, rather
-              # than requiring it to be run by exact binary name.
+              # "Compositor Settings" entry for the settings GUI above,
+              # rather than requiring it to be run by exact binary name.
               (pkgs.makeDesktopItem {
                 name = "ironland-compositor-settings";
                 desktopName = "Compositor Settings";

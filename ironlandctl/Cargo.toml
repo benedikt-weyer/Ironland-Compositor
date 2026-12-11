@@ -10,7 +10,7 @@ name = "ironlandctl"
 path = "src/main.rs"
 
 [dependencies]
-ironland-config = { path = "../ironland-config" }
+ironland-config = { path = "../ironland-config", features = ["tools"] }
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 toml_edit = "0.25"

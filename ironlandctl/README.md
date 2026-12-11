@@ -1,11 +1,10 @@
 # ironlandctl
 
 A CLI for reading and editing `ironland-compositor`'s `config.toml`,
-covering every setting the `gui-settings` Fyne app exposes. Both tools
-share the same schema (the `ironland-config` crate), so they can never
-drift on how the config file is read, merged with defaults, or written —
-`gui-settings` itself now shells out to `ironlandctl` for its own load/save
-(see `../gui-settings/ironlandctl.go`).
+covering every setting the `gui-settings` app exposes. Both tools are built
+on the same `ironland-config` crate (its `tools` feature holds the writer,
+monitor detection and unit listing), so they can never drift on how the
+config file is read, merged with defaults, or written.
 
 ## Usage
 

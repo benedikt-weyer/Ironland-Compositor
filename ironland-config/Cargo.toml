@@ -5,8 +5,15 @@ edition = "2024"
 license = "MIT"
 description = "Pure config schema and file I/O for ironland-compositor's config.toml, shared by the compositor, ironlandctl, and gui-settings."
 
+[features]
+# Writing config.toml back, monitor detection and systemd unit listing: what
+# ironlandctl and gui-settings need on top of the schema, but the compositor
+# itself doesn't.
+tools = ["dep:toml_edit"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
+toml_edit = { version = "0.25", optional = true }
 tracing = "0.1"
