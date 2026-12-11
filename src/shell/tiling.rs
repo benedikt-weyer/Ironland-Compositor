@@ -870,6 +870,16 @@ pub(crate) fn resync_committed_window<BackendData: Backend>(state: &mut AnvilSta
     apply_layout(state, &output);
 }
 
+/// The size `window` gets from its tiling tree, wherever that is (also on a
+/// hidden workspace), if it's tiled.
+pub(crate) fn tile_size<BackendData: Backend>(
+    state: &AnvilState<BackendData>,
+    window: &WindowElement,
+) -> Option<Size<i32, Logical>> {
+    let (output, idx) = locate(state, window)?;
+    assigned_tile_rect(state, window, &output, idx).map(|rect| rect.size)
+}
+
 /// The rect `window`'s tiling tree currently assigns it, if it's tiled.
 fn assigned_tile_rect<BackendData: Backend>(
     state: &AnvilState<BackendData>,

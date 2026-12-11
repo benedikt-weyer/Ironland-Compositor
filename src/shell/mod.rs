@@ -250,7 +250,46 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
 
         self.sync_layer_keyboard_focus(surface);
 
+        self.ensure_initial_configure_unmapped(surface);
         ensure_initial_configure(surface, &self.space, &mut self.popups)
+    }
+}
+
+impl<BackendData: Backend> AnvilState<BackendData> {
+    /// Sends the initial configure of a toplevel whose window is not in the
+    /// space when it makes its initial commit: one that already lives on a
+    /// hidden workspace, like a window of a restored session placed onto a
+    /// workspace that isn't shown (`place_restored` runs in `new_toplevel`,
+    /// before that commit). [`ensure_initial_configure`] only looks at
+    /// mapped windows, and without a configure the client never attaches a
+    /// buffer, so the window would stay invisible for good, holding its
+    /// tile: showing the workspace later doesn't help, `apply_layout` only
+    /// reconfigures toplevels whose initial configure was sent.
+    fn ensure_initial_configure_unmapped(&mut self, surface: &WlSurface) {
+        // Cheap test first: this runs on every commit.
+        let pending = with_states(surface, |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .is_some_and(|data| !data.lock().unwrap().initial_configure_sent)
+        });
+        if !pending || self.window_for_surface(surface).is_some() {
+            return;
+        }
+        let Some(window) = workspace::all_windows(self)
+            .into_iter()
+            .find(|w| w.wl_surface().as_deref() == Some(surface))
+        else {
+            return;
+        };
+        let size = tiling::tile_size(self, &window);
+        #[allow(irrefutable_let_patterns)]
+        if let Some(toplevel) = window.0.toplevel() {
+            if let Some(size) = size {
+                toplevel.with_pending_state(|state| state.size = Some(size));
+            }
+            toplevel.send_configure();
+        }
     }
 }
 
