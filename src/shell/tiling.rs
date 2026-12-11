@@ -648,6 +648,17 @@ impl TilingAnimSlot {
     }
 }
 
+/// Whether any tile on `output` is still animating, so the output keeps
+/// rendering every frame until it settles (an animation's last few frames
+/// can round to the same pixels and look like "nothing changed").
+pub(crate) fn animating(output: &Output) -> bool {
+    TilingAnimSlot::get(output)
+        .0
+        .borrow()
+        .iter()
+        .any(|(window, anim)| window.alive() && anim.start.elapsed() < anim.duration)
+}
+
 /// A slightly-shrunk, centered version of `rect` - the starting point for a
 /// brand-new tile's "grow in" animation.
 fn shrink_centered(rect: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {

@@ -1372,6 +1372,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             .insert_source(Timer::from_duration(OVERVIEW_INTERVAL), |_, _, data| {
                 if data.vm_overview.is_visible() {
                     data.refresh_vm_overview();
+                    data.request_redraw();
                     TimeoutAction::ToDuration(OVERVIEW_INTERVAL)
                 } else {
                     data.vm_overview.timer_running = false;
@@ -1816,6 +1817,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             self.handle
                 .insert_source(Timer::from_duration(REAP_INTERVAL), |_, _, data| {
                     data.reap_vms();
+                    data.request_redraw();
                     if data.vm.is_empty() {
                         data.vm.reaper_running = false;
                         TimeoutAction::Drop

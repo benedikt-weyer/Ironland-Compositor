@@ -47,6 +47,11 @@ impl Cursor {
         Cursor { icons, size }
     }
 
+    /// Whether the cursor has more than one frame, i.e. changes over time.
+    pub fn is_animated(&self) -> bool {
+        nearest_images(self.size, &self.icons).nth(1).is_some()
+    }
+
     pub fn get_image(&self, scale: u32, time: Duration) -> Image {
         let size = self.size * scale;
         frame(time.as_millis() as u32, size, &self.icons)

@@ -154,6 +154,8 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
                         let res = state.handle.insert_source(source, move |_, _, data| {
                             let dh = data.display_handle.clone();
                             data.client_compositor_state(&client).blocker_cleared(data, &dh);
+                            // The commit held back by this buffer applies now.
+                            data.request_redraw();
                             Ok(())
                         });
                         if res.is_ok() {
@@ -166,6 +168,8 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
                         let res = state.handle.insert_source(source, move |_, _, data| {
                             let dh = data.display_handle.clone();
                             data.client_compositor_state(&client).blocker_cleared(data, &dh);
+                            // The commit held back by this buffer applies now.
+                            data.request_redraw();
                             Ok(())
                         });
                         if res.is_ok() {

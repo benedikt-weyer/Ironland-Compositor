@@ -74,6 +74,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     fn new_override_redirect_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
 
     fn map_window_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.request_redraw();
         window.set_mapped(true).unwrap();
         // Games (Wine in particular) set `_NET_WM_STATE_FULLSCREEN` before
         // mapping; smithay reads that property on the map request, so it
@@ -134,12 +135,14 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.request_redraw();
         let location = window.last_configure().loc;
         let window = WindowElement(Window::new_x11_window(window));
         self.space.map_element(window, location, true);
     }
 
     fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.request_redraw();
         let maybe = self
             .space
             .elements()
@@ -168,6 +171,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn destroyed_window(&mut self, _xwm: XwmId, _window: X11Surface) {
+        self.request_redraw();
         crate::foreign_toplevel::sync(self);
     }
 
@@ -181,6 +185,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
         h: Option<u32>,
         _reorder: Option<Reorder>,
     ) {
+        self.request_redraw();
         // `all_windows` rather than `space.elements()`: a window on another
         // workspace is unmapped from the space but still isn't free to move.
         let elem = workspace::all_windows(self)
@@ -237,6 +242,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
         geometry: Rectangle<i32, Logical>,
         _above: Option<u32>,
     ) {
+        self.request_redraw();
         let Some(elem) = self
             .space
             .elements()
@@ -251,10 +257,12 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn maximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.request_redraw();
         self.maximize_request_x11(&window);
     }
 
     fn unmaximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.request_redraw();
         let Some(elem) = self
             .space
             .elements()
@@ -276,6 +284,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn fullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.request_redraw();
         let Some(elem) = self
             .space
             .elements()
@@ -301,6 +310,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn unfullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.request_redraw();
         let unfullscreened = if let Some(elem) = self
             .space
             .elements()
@@ -334,6 +344,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, edges: X11ResizeEdge) {
+        self.request_redraw();
         // only one seat, like the rest of this compositor
         let start_data = self.pointer.grab_start_data().unwrap();
 
@@ -392,6 +403,7 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
     }
 
     fn move_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32) {
+        self.request_redraw();
         self.move_request_x11(&window)
     }
 

@@ -588,6 +588,13 @@ impl WorkspaceTransitionSlot {
     }
 }
 
+/// Whether a workspace-switch slide is in flight on `output` (finished
+/// ones are only cleared by the next [`advance_transitions`], which needs a
+/// frame to run).
+pub(crate) fn transitioning(output: &Output) -> bool {
+    WorkspaceTransitionSlot::get(output).0.borrow().is_some()
+}
+
 /// Starts an animated slide from `old_idx` to `new_idx` on `output`, mapping
 /// `new_idx`'s windows off-screen so [`advance_transitions`] can animate
 /// both sets in from there. Returns whether it did - on `false` (animation

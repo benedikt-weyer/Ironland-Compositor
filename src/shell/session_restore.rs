@@ -708,10 +708,12 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             .handle
             .insert_source(Timer::from_duration(delay), |_, _, data| {
                 data.begin_session_restore();
+                data.request_redraw();
                 TimeoutAction::Drop
             });
         let tick = self.handle.insert_source(Timer::from_duration(TICK), |_, _, data| {
             data.session_tick();
+            data.request_redraw();
             TimeoutAction::ToDuration(TICK)
         });
         if let Err(err) = begin.and(tick) {

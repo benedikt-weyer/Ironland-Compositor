@@ -381,6 +381,9 @@ impl AnvilState<UdevData> {
             let restore = reused.then(|| output.clone());
             let surface = SurfaceData {
                 dh: self.display_handle.clone(),
+                // The kick-off render below.
+                redraw: RedrawState::Scheduled,
+                last_render_attempt: None,
                 device_id: node,
                 render_node: device.render_node,
                 output,

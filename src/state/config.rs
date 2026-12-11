@@ -37,6 +37,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     }
 
     pub(super) fn apply_config(&mut self, new_config: crate::config::Config) {
+        self.request_redraw();
         let old_config = self.config.clone();
 
         if new_config.keyboard != old_config.keyboard {

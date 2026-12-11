@@ -163,6 +163,15 @@ impl AnvilState<UdevData> {
             }
         };
 
+        // After every presented frame the output checks once more for
+        // changes (an animation's next frame, a commit that came in while
+        // this one was on its way); that check puts it to sleep if there
+        // are none.
+        surface.redraw = if schedule_render {
+            RedrawState::Scheduled
+        } else {
+            RedrawState::Idle
+        };
         if schedule_render {
             let next_frame_target = clock + frame_duration;
             surface.pending_vblank_at = vblank_observed_at;
@@ -218,6 +227,69 @@ impl AnvilState<UdevData> {
             self.handle
                 .insert_source(timer, move |_, _, data| {
                     data.render(dev_id, Some(crtc), next_frame_target);
+                    TimeoutAction::Drop
+                })
+                .expect("failed to schedule frame timer");
+        }
+    }
+
+    fn set_redraw(&mut self, node: DrmNode, crtc: crtc::Handle, redraw: RedrawState) {
+        if let Some(surface) = self
+            .backend_data
+            .backends
+            .get_mut(&node)
+            .and_then(|device| device.surfaces.get_mut(&crtc))
+        {
+            surface.redraw = redraw;
+        }
+    }
+
+    /// Whether `output` shows something that changes by itself over time,
+    /// with frames in between that may look unchanged: those outputs keep
+    /// checking every refresh instead of going idle.
+    fn keeps_redrawing(&mut self, output: &Output) -> bool {
+        let overlay_shown = self.workspace_overlay_shown.is_some_and(|shown_at| {
+            shown_at.elapsed().as_millis()
+                <= crate::shell::workspace::OVERLAY_DURATION_MS as u128
+        });
+        overlay_shown
+            || self.config.performance.fps_overlay
+            || crate::shell::workspace::transitioning(output)
+            || crate::shell::tiling::animating(output)
+            || self.display_filter_state.fading()
+            || self.cinema_mode_state.current().is_some()
+            || self.backend_data.pointer_image.is_animated()
+    }
+
+    /// Wakes every idle output to check for changes, after something that
+    /// may have changed the picture (see `AnvilState::redraw_requested`).
+    /// Outputs that are rendering already pick the change up on their next
+    /// check. An output never renders faster than its refresh rate: one that
+    /// rendered less than a frame ago waits for the rest of that frame.
+    pub(super) fn queue_redraw_all(&mut self) {
+        let mut wake = Vec::new();
+        for (node, device) in self.backend_data.backends.iter_mut() {
+            for (crtc, surface) in device.surfaces.iter_mut() {
+                if surface.redraw != RedrawState::Idle {
+                    continue;
+                }
+                let frame = surface
+                    .output
+                    .current_mode()
+                    .map(|mode| Duration::from_secs_f64(1_000f64 / mode.refresh as f64))
+                    .unwrap_or(Duration::ZERO);
+                let delay = surface
+                    .last_render_attempt
+                    .map_or(Duration::ZERO, |last| frame.saturating_sub(last.elapsed()));
+                surface.redraw = RedrawState::Scheduled;
+                wake.push((*node, *crtc, delay));
+            }
+        }
+        for (node, crtc, delay) in wake {
+            self.handle
+                .insert_source(Timer::from_duration(delay), move |_, _, data| {
+                    let now = data.clock.now();
+                    data.render_surface(node, crtc, now);
                     TimeoutAction::Drop
                 })
                 .expect("failed to schedule frame timer");
@@ -284,6 +356,10 @@ impl AnvilState<UdevData> {
         };
 
         let start = Instant::now();
+        // Whatever this call ends in sets the state again; an early return
+        // leaves the output idle, so the next change wakes it.
+        surface.redraw = RedrawState::Idle;
+        surface.last_render_attempt = Some(start);
 
         // TODO get scale from the rendersurface when supporting HiDPI
         let frame = self
@@ -411,6 +487,7 @@ impl AnvilState<UdevData> {
                 let dmabuf_feedback = surface.dmabuf_feedback.clone();
                 if has_rendered {
                     surface.capture_frame_index = surface.capture_frame_index.wrapping_add(1);
+                    surface.redraw = RedrawState::AwaitingVblank;
                 }
                 self.post_repaint(&output, frame_target, dmabuf_feedback, &states);
                 if has_rendered {
@@ -450,12 +527,19 @@ impl AnvilState<UdevData> {
                 } else {
                     self.record_skipped_frame(&output, Instant::now());
                 }
-                !has_rendered
+                // Nothing changed: keep checking every refresh only while
+                // something on this output changes by itself over time;
+                // otherwise go idle until the next change.
+                !has_rendered && (self.backend_data.always_redraw || self.keeps_redrawing(&output))
             }
             Err(err) => {
                 warn!("Error during rendering: {:#?}", err);
                 match err {
-                    SwapBuffersError::AlreadySwapped => false,
+                    SwapBuffersError::AlreadySwapped => {
+                        // A frame is still on its way; its vblank goes on.
+                        self.set_redraw(node, crtc, RedrawState::AwaitingVblank);
+                        false
+                    }
                     SwapBuffersError::TemporaryFailure(err) => match err.downcast_ref::<DrmError>()
                     {
                         Some(DrmError::DeviceInactive) => true,
@@ -487,6 +571,7 @@ impl AnvilState<UdevData> {
                 Some(mode) => mode.refresh,
                 None => return,
             };
+            self.set_redraw(node, crtc, RedrawState::Scheduled);
 
             // If reschedule is true we either hit a temporary failure or more likely rendering
             // did not cause any damage on the output. In this case we just re-schedule a repaint

@@ -210,6 +210,10 @@ pub struct UdevData {
     pointer_image: crate::cursor::Cursor,
     debug_flags: DebugFlags,
     keyboards: Vec<smithay::reexports::input::Device>,
+    /// `IRONLAND_ALWAYS_REDRAW` set: check every output for changes on
+    /// every refresh, as before outputs could go idle (for comparison, or
+    /// as a workaround if something isn't repainted when it should be).
+    always_redraw: bool,
 }
 
 impl UdevData {
@@ -432,6 +436,7 @@ pub fn run_udev() {
         fps_texture: None,
         debug_flags: DebugFlags::empty(),
         keyboards: Vec::new(),
+        always_redraw: std::env::var_os("IRONLAND_ALWAYS_REDRAW").is_some(),
     };
     let mut state = AnvilState::init(display, event_loop.handle(), data, true);
 
@@ -478,7 +483,8 @@ pub fn run_udev() {
                     data.backend_data.keyboards.retain(|item| item != device);
                 }
 
-            data.process_input_event(&dh, event)
+            data.process_input_event(&dh, event);
+            data.request_redraw();
         })
         .unwrap();
 
@@ -677,7 +683,9 @@ pub fn run_udev() {
 
     event_loop
         .handle()
-        .insert_source(udev_backend, move |event, _, data| match event {
+        .insert_source(udev_backend, move |event, _, data| {
+            data.request_redraw();
+            match event {
             UdevEvent::Added { device_id, path } => {
                 if let Err(err) = DrmNode::from_dev_id(device_id)
                     .map_err(DeviceAddError::DrmNode)
@@ -695,6 +703,7 @@ pub fn run_udev() {
                 if let Ok(node) = DrmNode::from_dev_id(device_id) {
                     data.device_removed(node)
                 }
+            }
             }
         })
         .unwrap();
@@ -742,8 +751,12 @@ pub fn run_udev() {
             state.space.refresh();
             if crate::shell::tiling::cleanup_dead(&mut state) {
                 crate::foreign_toplevel::sync(&mut state);
+                state.request_redraw();
             }
             state.popups.cleanup();
+            if std::mem::take(&mut state.redraw_requested) {
+                state.queue_redraw_all();
+            }
             display_handle.flush_clients().unwrap();
         }
     }
@@ -840,8 +853,28 @@ pub type GbmDrmCompositor = DrmCompositor<
     DrmDeviceFd,
 >;
 
+/// Where an output is in its render cycle. An output only renders while
+/// there is something to show: input, a client commit, a timer or an
+/// animation wakes it from `Idle`, and a check that finds nothing changed
+/// puts it back there (see `AnvilState::queue_redraw_all` and
+/// `render_surface`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RedrawState {
+    /// Nothing scheduled; the next change wakes it.
+    Idle,
+    /// A render is scheduled on a timer.
+    Scheduled,
+    /// A frame was queued; the vblank (`frame_finish`) schedules the next
+    /// check.
+    AwaitingVblank,
+}
+
 struct SurfaceData {
     dh: DisplayHandle,
+    redraw: RedrawState,
+    /// When the last render of this output started, so waking it from idle
+    /// never renders faster than its refresh rate.
+    last_render_attempt: Option<Instant>,
     device_id: DrmNode,
     render_node: Option<DrmNode>,
     output: Output,

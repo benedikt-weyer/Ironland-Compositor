@@ -116,6 +116,11 @@ impl DisplayFilterState {
         self.global.clone()
     }
 
+    /// Whether the filter is still fading towards its target temperature.
+    pub fn fading(&self) -> bool {
+        self.fade.start.elapsed() < TRANSITION && self.fade.from != self.fade.to
+    }
+
     /// The color temperature to render with right now, or `None` for no
     /// filter: [`Self::kelvin`] eased in over [`TRANSITION`], so enabling and
     /// disabling night mode (or changing its temperature) fades linearly.

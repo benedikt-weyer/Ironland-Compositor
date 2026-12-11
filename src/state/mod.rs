@@ -301,6 +301,14 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// [`crate::shell::workspace::OVERLAY_DURATION_MS`]; see the render loops.
     pub workspace_overlay_shown: Option<std::time::Instant>,
 
+    /// Something that can change what's on screen happened since the
+    /// backend last looked (a client request, input, a timer, a config
+    /// reload). The udev backend only renders an output while there is
+    /// something to show, so every event source that can change the picture
+    /// sets this ([`Self::request_redraw`]) and its main loop turns it into
+    /// a repaint of the idle outputs.
+    pub redraw_requested: bool,
+
     /// Outputs whose monitor is currently disconnected but whose workspaces
     /// and windows are being kept alive (see
     /// `config.workspaces.keep_disconnected` and
@@ -503,6 +511,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     unsafe {
                         display.get_mut().dispatch_clients(data).unwrap();
                     }
+                    data.request_redraw();
                     if let Some(start) = timed {
                         data.last_dispatch_duration = start.elapsed();
                     }
@@ -517,6 +526,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             .insert_source(lock_result_rx, |event, _, data| {
                 if let smithay::reexports::calloop::channel::Event::Msg(ok) = event {
                     data.finish_unlock_attempt(ok);
+                    data.request_redraw();
                 }
             })
             .expect("Failed to init lock screen channel");
@@ -526,6 +536,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         handle
             .insert_source(vm_events, |event, _, data| {
                 if let smithay::reexports::calloop::channel::Event::Msg(event) = event {
+                    data.request_redraw();
                     match event {
                         crate::shell::vm::VmEvent::GuestReady(id) => data.vm_guest_ready(id),
                         crate::shell::vm::VmEvent::SaveFailed(id, why) => data.vm_save_failed(id, why),
@@ -711,6 +722,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             focus_before_lock: None,
             wallpaper: crate::wallpaper::Wallpaper::load(config.wallpaper.as_deref()),
             workspace_overlay_shown: None,
+            redraw_requested: true,
             parked_outputs: Vec::new(),
             perf_stats: HashMap::new(),
             fps_overlay_cache: HashMap::new(),
@@ -727,6 +739,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             config,
             config_last_checked: Instant::now(),
         }
+    }
+
+    /// Marks the screen as possibly changed; see [`Self::redraw_requested`].
+    pub fn request_redraw(&mut self) {
+        self.redraw_requested = true;
     }
 
     /// Records that `output` just rendered/presented a frame at `now`,
@@ -870,7 +887,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let settled = on_settled.clone();
         let ret = self
             .handle
-            .insert_source(xwayland, move |event, _, data| match event {
+            .insert_source(xwayland, move |event, _, data| {
+                data.request_redraw();
+                match event {
                 XWaylandEvent::Ready {
                     x11_socket,
                     display_number,
@@ -909,6 +928,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     if let Some(on_settled) = settled.borrow_mut().take() {
                         on_settled(data);
                     }
+                }
                 }
             });
         let token = match ret {
