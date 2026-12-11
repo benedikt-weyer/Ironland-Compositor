@@ -484,7 +484,13 @@ impl AnvilState<UdevData> {
                 if wants_border_sample && (has_rendered || sampled) {
                     self.cinema.sampled();
                 }
-                let dmabuf_feedback = surface.dmabuf_feedback.clone();
+                // Only a frame that was drawn says how each surface is shown
+                // (scanned out or composited). An empty one carries no state
+                // for them, which `select_dmabuf_feedback` reads as "render":
+                // passing it on flipped every surface between its scanout and
+                // render feedback after each frame, each flip comparing the
+                // GPU's whole format table (and re-sending it to the client).
+                let dmabuf_feedback = surface.dmabuf_feedback.clone().filter(|_| has_rendered);
                 if has_rendered {
                     surface.capture_frame_index = surface.capture_frame_index.wrapping_add(1);
                     surface.redraw = RedrawState::AwaitingVblank;

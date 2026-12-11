@@ -125,13 +125,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     window.send_dmabuf_feedback(
                         output,
                         surface_primary_scanout_output,
-                        |surface, _| {
-                            select_dmabuf_feedback(
-                                surface,
-                                render_element_states,
-                                &dmabuf_feedback.render_feedback,
-                                &dmabuf_feedback.scanout_feedback,
-                            )
+                        |surface, states| {
+                            stable_dmabuf_feedback(surface, states, render_element_states, dmabuf_feedback)
                         },
                     );
                 }
@@ -174,13 +169,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 layer_surface.send_dmabuf_feedback(
                     output,
                     surface_primary_scanout_output,
-                    |surface, _| {
-                        select_dmabuf_feedback(
-                            surface,
-                            render_element_states,
-                            &dmabuf_feedback.render_feedback,
-                            &dmabuf_feedback.scanout_feedback,
-                        )
+                    |surface, states| {
+                        stable_dmabuf_feedback(surface, states, render_element_states, dmabuf_feedback)
                     },
                 );
             }
@@ -318,6 +308,106 @@ pub fn update_primary_scanout_output(
                 default_primary_scanout_output_compare,
             );
         });
+    }
+}
+
+/// The dmabuf feedback to give `surface`: its scanout or its render
+/// feedback, by how it was shown in the frame just drawn
+/// (`select_dmabuf_feedback`), but only switching once the other one has been
+/// picked for [`FeedbackVote::SWITCH_AFTER`] drawn frames in a row.
+///
+/// Without that, a surface the DRM compositor tried to put on a plane in one
+/// frame and not in the next flipped between the two every frame: each flip
+/// compared the GPU's whole format table in `set_feedback` (a quarter of the
+/// compositor's CPU time while scrolling) and re-sent it to the client. A
+/// stable choice is the same `Arc` as last time, which `set_feedback`
+/// recognizes with a pointer comparison.
+fn stable_dmabuf_feedback<'a>(
+    surface: &WlSurface,
+    states: &smithay::wayland::compositor::SurfaceData,
+    render_element_states: &RenderElementStates,
+    feedback: &'a SurfaceDmabufFeedback,
+) -> &'a DmabufFeedback {
+    let picked = select_dmabuf_feedback(
+        surface,
+        render_element_states,
+        &feedback.render_feedback,
+        &feedback.scanout_feedback,
+    );
+    let wants_scanout = std::ptr::eq(picked, &feedback.scanout_feedback);
+    states
+        .data_map
+        .insert_if_missing_threadsafe(FeedbackChoice::default);
+    let scanout = states
+        .data_map
+        .get::<FeedbackChoice>()
+        .expect("just inserted")
+        .0
+        .lock()
+        .unwrap()
+        .vote(wants_scanout);
+    if scanout {
+        &feedback.scanout_feedback
+    } else {
+        &feedback.render_feedback
+    }
+}
+
+#[derive(Debug, Default)]
+struct FeedbackChoice(std::sync::Mutex<FeedbackVote>);
+
+/// Which feedback a surface has, and for how many drawn frames in a row the
+/// other one has been asked for.
+#[derive(Debug, Default)]
+struct FeedbackVote {
+    scanout: bool,
+    streak: u32,
+}
+
+impl FeedbackVote {
+    /// Drawn frames in a row the other feedback has to be picked before a
+    /// surface is switched to it.
+    const SWITCH_AFTER: u32 = 30;
+
+    /// Records one frame's pick; returns whether the surface should have
+    /// its scanout feedback.
+    fn vote(&mut self, wants_scanout: bool) -> bool {
+        if wants_scanout == self.scanout {
+            self.streak = 0;
+        } else {
+            self.streak += 1;
+            if self.streak >= Self::SWITCH_AFTER {
+                self.scanout = wants_scanout;
+                self.streak = 0;
+            }
+        }
+        self.scanout
+    }
+}
+
+#[cfg(test)]
+mod feedback_vote_tests {
+    use super::FeedbackVote;
+
+    #[test]
+    fn alternating_picks_never_switch() {
+        let mut vote = FeedbackVote::default();
+        for frame in 0..200 {
+            assert!(!vote.vote(frame % 2 == 0));
+        }
+    }
+
+    #[test]
+    fn a_steady_pick_switches_after_the_streak_and_back() {
+        let mut vote = FeedbackVote::default();
+        for _ in 1..FeedbackVote::SWITCH_AFTER {
+            assert!(!vote.vote(true));
+        }
+        assert!(vote.vote(true));
+        for _ in 1..FeedbackVote::SWITCH_AFTER {
+            assert!(vote.vote(false));
+        }
+        assert!(!vote.vote(false));
     }
 }
 
