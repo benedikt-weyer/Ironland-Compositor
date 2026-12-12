@@ -342,11 +342,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
 
         let output_geometry = fullscreen_output_geometry(wl_surface, wl_output.as_ref(), &mut self.space);
 
-        if let Some(geometry) = output_geometry {
-            let output = wl_output
-                .as_ref()
-                .and_then(Output::from_resource)
-                .unwrap_or_else(|| self.space.outputs().next().unwrap().clone());
+        if let Some((output, geometry)) = output_geometry {
             let client = match self.display_handle.get_client(wl_surface.id()) {
                 Ok(client) => client,
                 Err(_) => return,
@@ -382,6 +378,12 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 .unwrap()
                 .set(window.clone());
             trace!("Fullscreening: {:?}", window);
+            // Move a tiled window to the output's origin (see
+            // `tiling::apply_layout_impl`), so its fullscreen-sized buffer
+            // doesn't overhang onto a neighbouring output.
+            if tiling::locate(self, window).is_some_and(|(o, _)| o == output) {
+                tiling::apply_layout(self, &output);
+            }
             crate::foreign_toplevel::sync(self);
         }
 
@@ -400,8 +402,31 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             state.size = None;
             state.fullscreen_output.take()
         });
-        if let Some(output) = ret {
-            let output = Output::from_resource(&output).unwrap();
+        // The output this window is the fullscreen surface of, looked up by
+        // the window itself (like `shell::x11::unfullscreen_request` does)
+        // rather than only by the `fullscreen_output` recorded at
+        // `fullscreen_request`: a window re-fullscreened by
+        // `workspace::restore_fullscreen` may not carry a matching one, and
+        // then the output stayed fullscreen - no bar, no layers - after the
+        // client had already left fullscreen.
+        let window = self.window_for_surface(surface.wl_surface());
+        let mut laid_out = false;
+        let output = window
+            .as_ref()
+            .and_then(|window| {
+                self.space
+                    .outputs()
+                    .find(|o| {
+                        o.user_data()
+                            .get::<FullscreenSurface>()
+                            .and_then(|f| f.get())
+                            .as_ref()
+                            == Some(window)
+                    })
+                    .cloned()
+            })
+            .or_else(|| ret.as_ref().and_then(Output::from_resource));
+        if let Some(output) = output {
             // Restore `bounds` to the non-exclusive zone (matching
             // `place_new_window`'s initial value) now that the window no
             // longer covers the whole output.
@@ -409,18 +434,34 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             surface.with_pending_state(|state| {
                 state.bounds = Some(bounds);
             });
-            if let Some(fullscreen) = output.user_data().get::<FullscreenSurface>() {
+            if let Some(fullscreen) = output.user_data().get::<FullscreenSurface>()
+                && fullscreen.get().is_some_and(|w| Some(&w) == window.as_ref())
+            {
                 trace!("Unfullscreening: {:?}", fullscreen.get());
                 fullscreen.clear();
                 self.backend_data.reset_buffers(&output);
+                // Give a tiled window its tile back (size and position)
+                // instead of leaving the size to the client, which keeps the
+                // whole-output size it had while fullscreen.
+                if let Some(window) = &window
+                    && tiling::locate(self, window).is_some_and(|(o, _)| o == output)
+                {
+                    tiling::apply_layout(self, &output);
+                    laid_out = true;
+                }
                 crate::foreign_toplevel::sync(self);
             }
         }
 
         // The protocol demands us to always reply with a configure,
-        // regardless of we fulfilled the request or not
+        // regardless of we fulfilled the request or not (`apply_layout`
+        // above sends one when it resized the window).
         if surface.is_initial_configure_sent() {
-            surface.send_configure();
+            if laid_out {
+                surface.send_pending_configure();
+            } else {
+                surface.send_configure();
+            }
         } else {
             // Will be sent during initial configure
         }

@@ -1043,8 +1043,17 @@ fn apply_layout_impl<BackendData: Backend>(state: &mut AnvilState<BackendData>, 
             if let Some(xsurface) = window.0.x11_surface() {
                 let _ = xsurface.configure(Some(rect));
             }
+            state.space.map_element(window, rect.loc, false);
+        } else {
+            // A fullscreen window is drawn at the output's origin by
+            // `render::output_elements`, but at its tile position its
+            // output-sized buffer overhangs the output (by the gap and the
+            // shell's reserved edge), and the neighbouring output would
+            // draw that overhang. Keep it where it's actually shown;
+            // unfullscreening reflows it back into its tile.
+            let loc = state.space.output_geometry(output).map_or(rect.loc, |g| g.loc);
+            state.space.map_element(window, loc, false);
         }
-        state.space.map_element(window, rect.loc, false);
     }
 }
 

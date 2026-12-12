@@ -493,19 +493,31 @@ fn map_floating<B: Backend>(state: &mut AnvilState<B>, output: &Output, idx: usi
 /// [`hide_workspace`] hid this workspace becomes `output`'s fullscreen
 /// surface again.
 fn show_workspace<B: Backend>(state: &mut AnvilState<B>, output: &Output, idx: usize) {
+    let fullscreen = tiling::TilingState::tree(output, idx)
+        .windows()
+        .into_iter()
+        .chain(WorkspaceState::get(output).floating_at(idx))
+        .find(|w| w.alive() && *WindowHome::get(w).fullscreen.borrow());
+
+    // The fullscreen window must be the output's fullscreen surface again
+    // *before* the tree is laid out (same as `shell::x11` does on map):
+    // otherwise `apply_layout` first configures it to its tile, with the
+    // fullscreen state still set, and `restore_fullscreen` right after to
+    // the whole output. Firefox reads that pair as a compositor-driven
+    // fullscreen and stays in its own F11 mode when the video leaves
+    // fullscreen.
+    if let Some(window) = &fullscreen {
+        output.user_data().insert_if_missing(FullscreenSurface::default);
+        output.user_data().get::<FullscreenSurface>().unwrap().set(window.clone());
+    }
+
     // `apply_layout` reflows `output`'s *active* workspace, which by the
     // time this runs is already `idx` (the caller updates `active` first).
     tiling::apply_layout(state, output);
+    map_floating(state, output, idx);
 
-    let tiled = tiling::TilingState::tree(output, idx).windows();
-    let floating = map_floating(state, output, idx);
-
-    if let Some(window) = tiled
-        .iter()
-        .chain(floating.iter())
-        .find(|w| w.alive() && *WindowHome::get(w).fullscreen.borrow())
-    {
-        restore_fullscreen(state, output, &window.clone());
+    if let Some(window) = fullscreen {
+        restore_fullscreen(state, output, &window);
     }
 }
 

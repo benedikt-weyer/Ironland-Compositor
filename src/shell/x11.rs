@@ -311,24 +311,37 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
 
     fn unfullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
         self.request_redraw();
-        let unfullscreened = if let Some(elem) = self
+        let elem = self
             .space
             .elements()
             .find(|e| matches!(e.0.x11_surface(), Some(w) if w == &window))
-        {
+            .cloned();
+        let unfullscreened = if let Some(elem) = elem {
             window.set_fullscreen(false).unwrap();
             elem.set_ssd(self.config.top_bar && !window.is_decorated());
-            if let Some(output) = self.space.outputs().find(|o| {
-                o.user_data()
-                    .get::<FullscreenSurface>()
-                    .and_then(|f| f.get())
-                    .map(|w| &w == elem)
-                    .unwrap_or(false)
-            }) {
+            let output = self
+                .space
+                .outputs()
+                .find(|o| {
+                    o.user_data()
+                        .get::<FullscreenSurface>()
+                        .and_then(|f| f.get())
+                        .map(|w| w == elem)
+                        .unwrap_or(false)
+                })
+                .cloned();
+            if let Some(output) = output {
                 trace!("Unfullscreening: {:?}", elem);
                 output.user_data().get::<FullscreenSurface>().unwrap().clear();
-                window.configure(self.space.element_bbox(elem)).unwrap();
-                self.backend_data.reset_buffers(output);
+                // A tiled window sits at the output's origin while
+                // fullscreen (see `tiling::apply_layout_impl`): reflowing
+                // puts it back into its tile and configures it to that.
+                if tiling::locate(self, &elem).is_some_and(|(o, _)| o == output) {
+                    tiling::apply_layout(self, &output);
+                } else {
+                    window.configure(self.space.element_bbox(&elem)).unwrap();
+                }
+                self.backend_data.reset_buffers(&output);
                 true
             } else {
                 false

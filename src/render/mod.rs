@@ -354,7 +354,20 @@ where
         // scaled/relocated into its current eased rect instead (see
         // `crate::shell::tiling`), which `Space`'s own helper has no hook
         // for.
-        for window in space.elements_for_output(output).rev().filter(|_| !overview) {
+        // A window that is another output's fullscreen surface is drawn only
+        // there: a floating one still sits at its own position with an
+        // output-sized buffer, which would overhang onto this output.
+        let fullscreen_elsewhere: Vec<WindowElement> = space
+            .outputs()
+            .filter(|o| *o != output)
+            .filter_map(|o| o.user_data().get::<FullscreenSurface>()?.get())
+            .collect();
+        for window in space
+            .elements_for_output(output)
+            .rev()
+            .filter(|_| !overview)
+            .filter(|w| !fullscreen_elsewhere.contains(w))
+        {
             let Some(element_location) = space.element_location(window) else {
                 continue;
             };
