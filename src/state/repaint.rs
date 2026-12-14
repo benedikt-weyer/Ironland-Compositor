@@ -16,8 +16,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     .map(|commit_timer| commit_timer.lock().unwrap())
                 {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    // The client may already be gone (e.g. it exited after a close
+                    // request) while its window is still mapped until `space.refresh()`.
+                    if let Some(client) = surface.client() {
+                        clients.insert(client.id(), client);
+                    }
                 }
             });
         });
@@ -31,8 +34,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     .map(|commit_timer| commit_timer.lock().unwrap())
                 {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    // The client may already be gone (e.g. it exited after a close
+                    // request) while its window is still mapped until `space.refresh()`.
+                    if let Some(client) = surface.client() {
+                        clients.insert(client.id(), client);
+                    }
                 }
             });
         }
@@ -48,8 +54,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     .map(|commit_timer| commit_timer.lock().unwrap())
                 {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    // The client may already be gone (e.g. it exited after a close
+                    // request) while its window is still mapped until `space.refresh()`.
+                    if let Some(client) = surface.client() {
+                        clients.insert(client.id(), client);
+                    }
                 }
             });
         }
@@ -62,8 +71,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     .map(|commit_timer| commit_timer.lock().unwrap())
                 {
                     commit_timer_state.signal_until(frame_target);
-                    let client = surface.client().unwrap();
-                    clients.insert(client.id(), client);
+                    // The client may already be gone (e.g. it exited after a close
+                    // request) while its window is still mapped until `space.refresh()`.
+                    if let Some(client) = surface.client() {
+                        clients.insert(client.id(), client);
+                    }
                 }
             });
         }
@@ -113,8 +125,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        // The client may already be gone (e.g. it exited after a close
+                        // request) while its window is still mapped until `space.refresh()`.
+                        if let Some(client) = surface.client() {
+                            clients.insert(client.id(), client);
+                        }
                     }
                 }
             });
@@ -158,8 +173,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        // The client may already be gone (e.g. it exited after a close
+                        // request) while its window is still mapped until `space.refresh()`.
+                        if let Some(client) = surface.client() {
+                            clients.insert(client.id(), client);
+                        }
                     }
                 }
             });
@@ -204,8 +222,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        // The client may already be gone (e.g. it exited after a close
+                        // request) while its window is still mapped until `space.refresh()`.
+                        if let Some(client) = surface.client() {
+                            clients.insert(client.id(), client);
+                        }
                     }
                 }
             });
@@ -236,8 +257,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
                     if let Some(fifo_barrier) = fifo_barrier {
                         fifo_barrier.signal();
-                        let client = surface.client().unwrap();
-                        clients.insert(client.id(), client);
+                        // The client may already be gone (e.g. it exited after a close
+                        // request) while its window is still mapped until `space.refresh()`.
+                        if let Some(client) = surface.client() {
+                            clients.insert(client.id(), client);
+                        }
                     }
                 }
             });
