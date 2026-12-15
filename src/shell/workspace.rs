@@ -27,8 +27,9 @@ use std::time::{Duration, Instant};
 use smithay::{
     desktop::{Space, space::SpaceElement},
     output::Output,
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
+    reexports::{wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::Resource},
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+    wayland::{pointer_constraints::with_pointer_constraint, seat::WaylandFocus},
 };
 
 use crate::{
@@ -1027,6 +1028,8 @@ pub fn move_focused_window_to_monitor<B: Backend>(state: &mut AnvilState<B>, dir
         return;
     }
 
+    let held_pointer = constrained_pointer_offset(state, &window);
+
     let source_idx = WorkspaceState::get(&source).active();
     let target_idx = WorkspaceState::get(&target).active();
 
@@ -1057,7 +1060,57 @@ pub fn move_focused_window_to_monitor<B: Backend>(state: &mut AnvilState<B>, dir
         }
     }
 
-    tiling::raise_and_focus(state, &window);
+    match held_pointer {
+        Some(offset) => {
+            tiling::raise_and_focus_no_warp(state, &window);
+            carry_constrained_pointer(state, &window, offset);
+        }
+        None => tiling::raise_and_focus(state, &window),
+    }
+}
+
+/// Where the pointer sits in `window` (relative to its geometry's origin),
+/// if the pointer is over it with an active lock or confinement - a game's
+/// mouse look, say.
+fn constrained_pointer_offset<B: Backend>(
+    state: &AnvilState<B>,
+    window: &WindowElement,
+) -> Option<Point<f64, Logical>> {
+    let geo = state.space.element_geometry(window)?;
+    let location = state.pointer.current_location();
+    if !geo.to_f64().contains(location) {
+        return None;
+    }
+    let focus = state.pointer.current_focus()?;
+    let surface = focus.wl_surface()?;
+    let window_surface = window.wl_surface()?;
+    if !surface.same_client_as(&window_surface.id()) {
+        return None;
+    }
+    let pointer = state.pointer.clone();
+    with_pointer_constraint(&surface, &pointer, |c| c.is_some_and(|c| c.is_active()))
+        .then(|| location - geo.loc.to_f64())
+}
+
+/// Puts the pointer back at `offset` inside `window` after the window moved,
+/// so a locked or confined pointer goes along with it. Left behind, the
+/// pointer's next move hit whatever was now under it, which ended the lock
+/// without the client noticing: a game kept waiting for mouse motion that
+/// never came, under a cursor it had hidden. Only the location changes, with
+/// no motion event: the pointer stays on the same surface at the same
+/// surface-local position, and a locked pointer must not send motion anyway.
+fn carry_constrained_pointer<B: Backend>(
+    state: &mut AnvilState<B>,
+    window: &WindowElement,
+    offset: Point<f64, Logical>,
+) {
+    let Some(geo) = state.space.element_geometry(window) else {
+        return;
+    };
+    let max_x = (geo.size.w - 1).max(0) as f64;
+    let max_y = (geo.size.h - 1).max(0) as f64;
+    let offset = Point::from((offset.x.clamp(0.0, max_x), offset.y.clamp(0.0, max_y)));
+    state.pointer.set_location(geo.loc.to_f64() + offset);
 }
 
 /// Moves `window` to workspace `target_idx` of `target` (possibly another

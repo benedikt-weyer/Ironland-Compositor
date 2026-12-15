@@ -268,6 +268,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// `input_handler::keyboard_key_to_action`).
     pub(crate) held_shortcut_keys: HashMap<Keysym, String>,
     pub cursor_status: CursorImageStatus,
+    /// Who set [`Self::cursor_status`]; see [`Self::reset_stale_cursor`].
+    pub cursor_owner: CursorOwner,
     pub seat_name: String,
     pub seat: Seat<AnvilState<BackendData>>,
     pub clock: Clock<Monotonic>,
@@ -406,7 +408,42 @@ mod repaint;
 
 pub use repaint::{SurfaceDmabufFeedback, take_presentation_feedback, update_primary_scanout_output};
 
+/// Who set the cursor image in [`AnvilState::cursor_status`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CursorOwner {
+    /// A client, for the pointer while it was over one of its surfaces
+    /// (`None`: nobody, the compositor's default cursor).
+    Pointer(Option<ClientId>),
+    /// A tablet tool; left alone by [`AnvilState::reset_stale_cursor`].
+    Tablet,
+}
+
 impl<BackendData: Backend + 'static> AnvilState<BackendData> {
+    /// The client whose surface the pointer is over, if any (none over
+    /// server-side decorations or empty space).
+    pub fn pointer_client(&self) -> Option<ClientId> {
+        let focus = self.pointer.current_focus()?;
+        let surface = focus.wl_surface()?;
+        surface.client().map(|c| c.id())
+    }
+
+    /// Puts the default cursor back once the pointer is no longer over the
+    /// client that set the current cursor image. A client only controls the
+    /// cursor while the pointer is over one of its surfaces; without this a
+    /// game that hid the cursor kept it hidden over the empty desktop (e.g.
+    /// after its window moved away from under a locked pointer). Called once
+    /// per frame before the cursor is drawn.
+    pub fn reset_stale_cursor(&mut self) {
+        let CursorOwner::Pointer(owner) = &self.cursor_owner else {
+            return;
+        };
+        if owner.is_none() || *owner == self.pointer_client() {
+            return;
+        }
+        self.cursor_status = CursorImageStatus::default_named();
+        self.cursor_owner = CursorOwner::Pointer(None);
+    }
+
     /// Every output the compositor still tracks workspace/window state for:
     /// the connected ones (in `space`) followed by the parked, disconnected
     /// ones (see [`Self::parked_outputs`]).
@@ -699,6 +736,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             suppressed_keys: Vec::new(),
             held_shortcut_keys: HashMap::new(),
             cursor_status: CursorImageStatus::default_named(),
+            cursor_owner: CursorOwner::Pointer(None),
             seat_name,
             seat,
             pointer,

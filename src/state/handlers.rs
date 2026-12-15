@@ -230,6 +230,8 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
         set_primary_focus(dh, seat, focus);
     }
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        // Smithay only takes cursor requests from the client the pointer is over.
+        self.cursor_owner = CursorOwner::Pointer(self.pointer_client());
         self.cursor_status = image;
     }
 
@@ -243,6 +245,7 @@ impl<BackendData: Backend> TabletSeatHandler for AnvilState<BackendData> {
 
     fn tablet_tool_image(&mut self, _tool: &TabletToolDescriptor, image: CursorImageStatus) {
         // TODO: tablet tools should have their own cursors
+        self.cursor_owner = CursorOwner::Tablet;
         self.cursor_status = image;
     }
 }

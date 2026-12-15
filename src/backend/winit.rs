@@ -271,6 +271,7 @@ pub fn run_winit() {
                     .map(|mode| Duration::from_secs_f64(1_000f64 / mode.refresh as f64))
                     .unwrap_or_default();
             state.pre_repaint(&output, frame_target);
+            state.reset_stale_cursor();
 
             let focused_window_rect = crate::shell::tiling::current_focused_window(&state)
                 .and_then(|w| state.space.element_bbox(&w));
