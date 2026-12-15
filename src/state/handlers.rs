@@ -312,25 +312,20 @@ impl<BackendData: Backend> PointerConstraintsHandler for AnvilState<BackendData>
         match constraint_remove {
             ConstraintRemove::Destroyed(pointer_constraint) => match pointer_constraint {
                 PointerConstraint::Confined(_confined_pointer) => (),
-                PointerConstraint::Locked(locked_pointer) => {
+                PointerConstraint::Locked(_locked_pointer) => {
+                    // The hint is surface-local. The pointer is still locked inside the
+                    // surface, so the hit test at its position yields the surface's global
+                    // origin (output offset, fullscreen, decorations and subsurfaces
+                    // included). The window's own geometry is not a global position: it put
+                    // the cursor relative to (0, 0), on another monitor.
                     let origin = self
-                        .space
-                        .elements()
-                        .find_map(|window| {
-                            (window.wl_surface().as_deref() == Some(&hint_surface))
-                                .then(|| window.geometry())
-                        })
-                        .unwrap_or_default()
-                        .loc
-                        .to_f64();
-
-                    let surface_location = origin + hint_location;
-                    if let Some(region) = locked_pointer.region()
-                        && region.contains(hint_location.to_i32_floor())
-                    {
-                        pointer.set_location(surface_location);
-                    } else {
-                        pointer.set_location(surface_location);
+                        .surface_under(pointer.current_location())
+                        .and_then(|(target, origin)| {
+                            (target.wl_surface().as_deref() == Some(&hint_surface))
+                                .then_some(origin)
+                        });
+                    if let Some(origin) = origin {
+                        pointer.set_location(origin + hint_location);
                     }
                 }
             },
