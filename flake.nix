@@ -3,8 +3,11 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # smithay-drm-extras pins `libdisplay-info < 0.4.0`; nixos-unstable has 0.4.0, so
-    # pull the last compatible build (0.2.0) from an older channel for that one package.
+    # libdisplay-info-sys 0.3 (via smithay-drm-extras) needs the C library
+    # `< 0.4.0`; nixos-unstable has 0.4.0, so the compositor links the last
+    # compatible build (0.2.0) from an older channel. Only the compositor's own
+    # build inputs get it, not an overlay: an overlay would also change mesa
+    # (its Vulkan drivers link libdisplay-info) and force a from-source build.
     nixpkgs-old.url = "github:NixOS/nixpkgs/nixos-24.11";
     flake-utils.url = "github:numtide/flake-utils";
     crane.url = "github:ipetkov/crane";
@@ -22,7 +25,6 @@
         mesa
         libglvnd
         libgbm
-        libdisplay-info
         vulkan-loader
         pixman
         # PipeWire: `ironland-portal-screencast` publishes captured frames as a
@@ -35,20 +37,14 @@
     in
     (flake-utils.lib.eachDefaultSystem (system:
       let
-        pkgs = import nixpkgs {
-          inherit system;
-          overlays = [
-            (final: prev: {
-              libdisplay-info = (import nixpkgs-old { inherit system; }).libdisplay-info;
-            })
-          ];
-        };
+        pkgs = import nixpkgs { inherit system; };
+        libdisplay-info-compat = (import nixpkgs-old { inherit system; }).libdisplay-info;
 
         nativeBuildInputs = with pkgs; [
           pkg-config
         ];
 
-        buildInputs = perSystemBuildInputs pkgs;
+        buildInputs = perSystemBuildInputs pkgs ++ [ libdisplay-info-compat ];
 
         # The `pipewire`/`libspa` crates run bindgen at build time, which
         # needs libclang plus the libc/clang builtin headers. Set directly
