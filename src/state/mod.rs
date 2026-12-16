@@ -414,6 +414,10 @@ pub enum CursorOwner {
     /// A client, for the pointer while it was over one of its surfaces
     /// (`None`: nobody, the compositor's default cursor).
     Pointer(Option<ClientId>),
+    /// The client the pointer is over, not looked up yet: set where the
+    /// pointer can't be asked (see `SeatHandler::cursor_image`) and resolved
+    /// by [`AnvilState::reset_stale_cursor`].
+    PointerPending,
     /// A tablet tool; left alone by [`AnvilState::reset_stale_cursor`].
     Tablet,
 }
@@ -434,6 +438,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     /// after its window moved away from under a locked pointer). Called once
     /// per frame before the cursor is drawn.
     pub fn reset_stale_cursor(&mut self) {
+        if self.cursor_owner == CursorOwner::PointerPending {
+            self.cursor_owner = CursorOwner::Pointer(self.pointer_client());
+            return;
+        }
         let CursorOwner::Pointer(owner) = &self.cursor_owner else {
             return;
         };

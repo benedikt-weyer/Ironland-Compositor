@@ -230,8 +230,20 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
         set_primary_focus(dh, seat, focus);
     }
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
-        // Smithay only takes cursor requests from the client the pointer is over.
-        self.cursor_owner = CursorOwner::Pointer(self.pointer_client());
+        // Never touch the pointer here: besides a client's `set_cursor`
+        // request, smithay calls this from inside `PointerHandle::motion`
+        // while it holds the pointer's (non-reentrant) lock, to put the
+        // default cursor back when the focus changes. Asking the pointer for
+        // its focus then (`pointer_client`) deadlocked the compositor as soon
+        // as the mouse moved onto another surface. The default cursor belongs
+        // to nobody; a client's cursor is attributed once that lock is gone
+        // (see `reset_stale_cursor`). Smithay only takes cursor requests from
+        // the client the pointer is over.
+        self.cursor_owner = if image == CursorImageStatus::default_named() {
+            CursorOwner::Pointer(None)
+        } else {
+            CursorOwner::PointerPending
+        };
         self.cursor_status = image;
     }
 
