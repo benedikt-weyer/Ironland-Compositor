@@ -5,7 +5,10 @@ use std::{
     io,
     ops::Not,
     path::Path,
-    sync::{Mutex, Once, atomic::Ordering},
+    sync::{
+        Arc, Mutex, Once,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -764,6 +767,32 @@ pub fn run_udev() {
     crate::session::announce_session_end();
 }
 
+/// Visibility filter for a device's `wp_drm_lease_device_v1` global.
+///
+/// libwayland checks it both when advertising the global and when a client
+/// binds it, so a bind only reaches smithay's handler while it can succeed.
+/// That matters because smithay's bind, when it can't open the DRM node (the
+/// logind session is inactive, so the device ACL is revoked), sends the
+/// destructor event `released` from inside bind; wayland-backend's sys backend
+/// then writes the new resource's user data after it was already freed and
+/// the compositor segfaults (seen with Xwayland binding it at startup). It
+/// also keeps a removed device's disabled global away from `drm_lease_state`,
+/// which would no longer find its backend.
+fn lease_global_filter(
+    node: &DrmNode,
+    alive: Arc<AtomicBool>,
+) -> impl for<'c> Fn(&'c smithay::reexports::wayland_server::Client) -> bool + Send + Sync + 'static
+{
+    let path = node.dev_path_with_type(smithay::backend::drm::NodeType::Primary);
+    move |_client| {
+        alive.load(Ordering::Acquire)
+            && path.as_ref().is_some_and(|path| {
+                rustix::fs::access(path, rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK)
+                    .is_ok()
+            })
+    }
+}
+
 impl DrmLeaseHandler for AnvilState<UdevData> {
     fn drm_lease_state(&mut self, node: DrmNode) -> &mut DrmLeaseState {
         self.backend_data
@@ -982,6 +1011,9 @@ struct BackendData {
     surfaces: HashMap<crtc::Handle, SurfaceData>,
     non_desktop_connectors: Vec<(connector::Handle, crtc::Handle)>,
     leasing_global: Option<DrmLeaseState>,
+    /// Cleared when the device is removed, hiding its (by then only disabled)
+    /// lease global; see [`lease_global_filter`].
+    lease_global_alive: Arc<AtomicBool>,
     active_leases: Vec<DrmLease>,
     drm_output_manager: DrmOutputManager<
         GbmAllocator<DrmDeviceFd>,

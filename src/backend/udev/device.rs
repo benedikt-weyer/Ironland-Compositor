@@ -114,6 +114,7 @@ impl AnvilState<UdevData> {
             render_formats,
         );
 
+        let lease_global_alive = Arc::new(AtomicBool::new(true));
         self.backend_data.backends.insert(
             node,
             BackendData {
@@ -123,14 +124,16 @@ impl AnvilState<UdevData> {
                 non_desktop_connectors: Vec::new(),
                 render_node,
                 surfaces: HashMap::new(),
-                leasing_global: DrmLeaseState::new::<AnvilState<UdevData>>(
+                leasing_global: DrmLeaseState::new_with_filter::<AnvilState<UdevData>, _>(
                     &self.display_handle,
                     &node,
+                    super::lease_global_filter(&node, lease_global_alive.clone()),
                 )
                 .inspect_err(|err| {
                     warn!(?err, "Failed to initialize drm lease global for: {}", node);
                 })
                 .ok(),
+                lease_global_alive,
                 active_leases: Vec::new(),
             },
         );
@@ -582,6 +585,7 @@ impl AnvilState<UdevData> {
 
         // drop the backends on this side
         if let Some(mut backend_data) = self.backend_data.backends.remove(&node) {
+            backend_data.lease_global_alive.store(false, Ordering::Release);
             if let Some(mut leasing_global) = backend_data.leasing_global.take() {
                 leasing_global.disable_global::<AnvilState<UdevData>>();
             }
