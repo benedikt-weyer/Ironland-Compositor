@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="ironland_window_activation_v1">
+  <copyright>
+    Copyright © 2026 the ironland-compositor contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be included
+    in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+    OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+    SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="focus the window of a process">
+    Lets a client bring the window of another process to the front: switch
+    to the workspace it is on and give it keyboard focus. It is meant for
+    dashboards that know which process did something (an AI agent, a build,
+    a chat) and want a click on their notification to lead to its window.
+
+    The client names a process id, not a window. The compositor looks for a
+    window of that process; if it has none, it tries the parent of that
+    process, then its parent, and so on. So the pid of a program running in
+    a terminal leads to the terminal window it runs in.
+
+    This is a privileged request: the compositor decides per requesting
+    program (by its executable, resolved by the kernel) whether to carry it
+    out, ask the user first, or refuse, according to its configuration. The
+    global is not offered to clients in a sandbox or a VM.
+  </description>
+
+  <interface name="ironland_window_activator_v1" version="1">
+    <description summary="focuses windows by process">
+      The global. Binding it does nothing by itself.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the activator">
+        Activations already requested are not affected.
+      </description>
+    </request>
+
+    <request name="activate_process">
+      <description summary="focus the window of a process or its ancestors">
+        Asks to focus the window of process `pid` (or of its closest
+        ancestor process that has one). Exactly one `done` event follows on
+        `id`. If the user has to be asked first, it follows once they have
+        answered, which can take a while.
+
+        If the process has several windows, the focused one is kept, else
+        one on a visible workspace is preferred.
+      </description>
+      <arg name="id" type="new_id" interface="ironland_window_activation_v1"/>
+      <arg name="pid" type="int" summary="the process whose window to focus"/>
+    </request>
+  </interface>
+
+  <interface name="ironland_window_activation_v1" version="1">
+    <description summary="the result of one activation request">
+      Gets exactly one `done` event; then only `destroy` is useful.
+    </description>
+
+    <enum name="outcome">
+      <entry name="activated" value="0" summary="the window was focused"/>
+      <entry name="not_found" value="1"
+        summary="neither the process nor any of its ancestors has a window"/>
+      <entry name="denied" value="2"
+        summary="this program may not activate windows (configuration or the user's answer)"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the object">
+        If no answer has come yet, the request is dropped: it is not carried
+        out when the user answers a prompt later.
+      </description>
+    </request>
+
+    <event name="done">
+      <description summary="the request is finished"/>
+      <arg name="outcome" type="uint" enum="outcome"/>
+    </event>
+  </interface>
+</protocol>

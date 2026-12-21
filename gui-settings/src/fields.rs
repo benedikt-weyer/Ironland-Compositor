@@ -34,6 +34,8 @@ pub enum Field {
     MouseFollowsFocus,
     KeyTrackerEnabled,
     KeyTrackerKeys,
+    ActivationPolicy,
+    ActivationAllowed,
 
     StartShell,
     ShellUnit,
@@ -148,6 +150,25 @@ const TRANSITION_AXES: &[Choice] = &[
     },
 ];
 
+const ACTIVATION_POLICIES: &[Choice] = &[
+    Choice {
+        value: "prompt",
+        label: "Ask once per program (listed programs without asking)",
+    },
+    Choice {
+        value: "allowlist",
+        label: "Only the listed programs",
+    },
+    Choice {
+        value: "allow",
+        label: "Every program",
+    },
+    Choice {
+        value: "deny",
+        label: "No program",
+    },
+];
+
 impl Field {
     pub fn label(self) -> &'static str {
         use Field::*;
@@ -176,6 +197,8 @@ impl Field {
             MouseFollowsFocus => "Mouse follows focus",
             KeyTrackerEnabled => "Show the key tracker overlay",
             KeyTrackerKeys => "Tracked keys",
+            ActivationPolicy => "Programs that may focus other windows",
+            ActivationAllowed => "Allowed programs",
 
             StartShell => "Start the shell from the compositor",
             ShellUnit => "Shell unit",
@@ -221,6 +244,7 @@ impl Field {
             Browser => "command run by the \"Open browser\" shortcut",
             FileManager => "command run by the \"Open file manager\" shortcut",
             KeyTrackerKeys => "e.g. Control_L, Control_R",
+            ActivationAllowed => "e.g. agent-beacon, /usr/bin/tool",
             ShellUnit => "e.g. desktop-shell.service",
             VmUser => "user",
             VmSshKey => "private key (blank: ssh-agent / ~/.ssh)",
@@ -271,7 +295,8 @@ impl Field {
                 min: 0.0,
                 max: 360.0,
             },
-            KeyTrackerKeys => Kind::List,
+            KeyTrackerKeys | ActivationAllowed => Kind::List,
+            ActivationPolicy => Kind::Choice(ACTIVATION_POLICIES),
         }
     }
 
@@ -316,6 +341,10 @@ impl Field {
             MouseFollowsFocus => Value::Bool(cfg.focus.mouse_follows_focus),
             KeyTrackerEnabled => Value::Bool(cfg.key_tracker.enabled),
             KeyTrackerKeys => Value::List(cfg.key_tracker.keys.clone()),
+            ActivationPolicy => text(ironland_config::edit::window_activation_policy_str(
+                cfg.window_activation.policy,
+            )),
+            ActivationAllowed => Value::List(cfg.window_activation.allowed.clone()),
 
             StartShell => Value::Bool(cfg.session.start_shell),
             ShellUnit => text(&cfg.session.shell_unit),
@@ -397,6 +426,16 @@ impl Field {
             (MouseFollowsFocus, Value::Bool(v)) => cfg.focus.mouse_follows_focus = v,
             (KeyTrackerEnabled, Value::Bool(v)) => cfg.key_tracker.enabled = v,
             (KeyTrackerKeys, Value::List(v)) => cfg.key_tracker.keys = v,
+            (ActivationPolicy, Value::Text(v)) => {
+                use ironland_config::WindowActivationPolicy::*;
+                cfg.window_activation.policy = match v.as_str() {
+                    "allow" => Allow,
+                    "allowlist" => Allowlist,
+                    "deny" => Deny,
+                    _ => Prompt,
+                }
+            }
+            (ActivationAllowed, Value::List(v)) => cfg.window_activation.allowed = v,
 
             (StartShell, Value::Bool(v)) => cfg.session.start_shell = v,
             (ShellUnit, Value::Text(v)) => cfg.session.shell_unit = v,
@@ -529,6 +568,8 @@ mod tests {
         Field::MouseFollowsFocus,
         Field::KeyTrackerEnabled,
         Field::KeyTrackerKeys,
+        Field::ActivationPolicy,
+        Field::ActivationAllowed,
         Field::StartShell,
         Field::ShellUnit,
         Field::RestoreEnabled,

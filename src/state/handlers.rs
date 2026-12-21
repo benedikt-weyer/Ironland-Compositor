@@ -90,6 +90,68 @@ impl<BackendData: Backend> crate::cinema_mode::CinemaModeHandler for AnvilState<
     }
 }
 
+impl<BackendData: Backend + 'static> crate::window_activation::WindowActivationHandler for AnvilState<BackendData> {
+    fn window_activation_state(&mut self) -> &mut crate::window_activation::WindowActivationState {
+        &mut self.window_activation_state
+    }
+
+    fn window_activation_settings(&self) -> &crate::config::WindowActivationSettings {
+        &self.config.window_activation
+    }
+
+    fn window_activation_identity(&self, client: &Client) -> String {
+        client
+            .get_data::<ClientState>()
+            .and_then(|data| data.capture_identity.get())
+            .cloned()
+            .unwrap_or_else(|| "an unidentified application".to_string())
+    }
+
+    fn activate_process(&mut self, pid: u32) -> bool {
+        let chain = crate::window_activation::ancestry(pid);
+        let candidates: Vec<(WindowElement, u32)> = crate::shell::workspace::all_windows(self)
+            .into_iter()
+            .filter(smithay::utils::IsAlive::alive)
+            .filter_map(|window| {
+                let owner = window_process(&self.display_handle, &window)?;
+                Some((window, owner))
+            })
+            .collect();
+        let focused = crate::shell::tiling::current_focused_window(self);
+        let window = crate::window_activation::pick(&chain, &candidates, |window| {
+            if focused.as_ref() == Some(window) {
+                0
+            } else if crate::shell::workspace::window_home(window)
+                .is_some_and(|(output, idx)| idx == crate::shell::workspace::WorkspaceState::get(&output).active())
+            {
+                1
+            } else {
+                2
+            }
+        });
+        match window {
+            Some(window) => {
+                crate::shell::workspace::activate_window(self, &window);
+                self.request_redraw();
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// The pid of the process `window` belongs to: the Wayland client's
+/// credentials, or `_NET_WM_PID` for an X11 window.
+fn window_process(dh: &DisplayHandle, window: &WindowElement) -> Option<u32> {
+    #[cfg(feature = "xwayland")]
+    if let Some(xsurface) = window.0.x11_surface() {
+        return xsurface.pid();
+    }
+    let surface = window.wl_surface()?;
+    let credentials = surface.client()?.get_credentials(dh).ok()?;
+    u32::try_from(credentials.pid).ok()
+}
+
 impl<BackendData: Backend + 'static> crate::vm_launch::VmLaunchHandler for AnvilState<BackendData> {
     fn vm_launch_state(&mut self) -> &mut crate::vm_launch::VmLaunchState {
         &mut self.vm_launch_state
@@ -654,6 +716,9 @@ impl<BackendData: Backend> crate::permission_prompt::PermissionPromptHandler for
             }
             crate::permission_prompt::PromptKind::ClipboardHistory => {
                 crate::clipboard::resolve_grant(self, subject, allowed);
+            }
+            crate::permission_prompt::PromptKind::WindowActivation => {
+                crate::window_activation::resolve_grant(self, subject, allowed);
             }
         }
     }

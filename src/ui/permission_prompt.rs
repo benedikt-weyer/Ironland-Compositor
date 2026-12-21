@@ -135,6 +135,9 @@ pub enum PromptKind {
     Capture,
     /// Gates `crate::clipboard`'s clipboard-history access grant table.
     ClipboardHistory,
+    /// Gates `crate::window_activation`'s grant table (focusing other
+    /// programs' windows by process).
+    WindowActivation,
 }
 
 /// Who resolving a [`PendingPrompt`] notifies - see the module doc.

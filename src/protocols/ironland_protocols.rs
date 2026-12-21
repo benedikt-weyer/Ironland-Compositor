@@ -165,3 +165,16 @@ pub mod xdg_session_management {
 
     wayland_scanner::generate_server_code!("./protocols/xdg-session-management-v1.xml");
 }
+
+pub mod window_activation {
+    use wayland_server;
+    use wayland_server::protocol::*;
+
+    pub mod __interfaces {
+        use wayland_server::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!("./protocols/ironland-window-activation-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("./protocols/ironland-window-activation-v1.xml");
+}

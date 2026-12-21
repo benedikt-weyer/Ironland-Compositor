@@ -124,6 +124,17 @@ fn overlay_position_str(position: crate::OverlayPosition) -> &'static str {
     }
 }
 
+/// The config-file spelling of a [`crate::WindowActivationPolicy`].
+pub fn window_activation_policy_str(policy: crate::WindowActivationPolicy) -> &'static str {
+    use crate::WindowActivationPolicy::*;
+    match policy {
+        Allow => "allow",
+        Prompt => "prompt",
+        Allowlist => "allowlist",
+        Deny => "deny",
+    }
+}
+
 /// Writes every setting the editors manage from `full` into `doc`,
 /// replacing whatever was there for those keys.
 pub fn write_full(doc: &mut DocumentMut, full: &FullConfig) {
@@ -191,6 +202,10 @@ pub fn write_full(doc: &mut DocumentMut, full: &FullConfig) {
     key_tracker["enabled"] = value(cfg.key_tracker.enabled);
     key_tracker["keys"] = value(str_array(&cfg.key_tracker.keys));
     key_tracker["position"] = value(overlay_position_str(cfg.key_tracker.position));
+
+    let window_activation = ensure_table(doc, "window_activation");
+    window_activation["policy"] = value(window_activation_policy_str(cfg.window_activation.policy));
+    window_activation["allowed"] = value(str_array(&cfg.window_activation.allowed));
 
     let appearance = ensure_table(doc, "appearance");
     appearance["dark_mode"] = value(full.appearance.dark_mode);
@@ -344,6 +359,8 @@ mod tests {
         cfg.key_tracker.enabled = true;
         cfg.key_tracker.keys = vec!["Shift_L".into()];
         cfg.key_tracker.position = OverlayPosition::BottomRight;
+        cfg.window_activation.policy = crate::WindowActivationPolicy::Allowlist;
+        cfg.window_activation.allowed = vec!["agent-beacon".into()];
         cfg.workspaces.mode = WorkspaceMode::Combined;
         cfg.workspaces.count = 7;
         cfg.workspaces.dynamic = true;

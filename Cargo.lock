@@ -1981,6 +1981,9 @@ dependencies = [
  "serde",
  "serde_json",
  "toml_edit",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-scanner",
 ]
 
 [[package]]

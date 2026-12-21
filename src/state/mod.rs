@@ -214,6 +214,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub display_filter_state: crate::display_filter::DisplayFilterState,
     pub cinema_mode_state: crate::cinema_mode::CinemaModeState,
     pub vm_launch_state: crate::vm_launch::VmLaunchState,
+    pub window_activation_state: crate::window_activation::WindowActivationState,
     /// Saving the layout and bringing it back at login (see
     /// `crate::shell::session_restore`).
     pub session_restore: crate::shell::session_restore::SessionRestore,
@@ -610,6 +611,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let display_filter_state = crate::display_filter::DisplayFilterState::new::<Self>(&dh);
         let cinema_mode_state = crate::cinema_mode::CinemaModeState::new::<Self>(&dh);
         let vm_launch_state = crate::vm_launch::VmLaunchState::new::<Self>(&dh);
+        let window_activation_state = crate::window_activation::WindowActivationState::new::<Self>(&dh);
         let xdg_session_state = crate::xdg_session::XdgSessionState::new::<Self>(&dh);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
@@ -713,6 +715,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             display_filter_state,
             cinema_mode_state,
             vm_launch_state,
+            window_activation_state,
             session_restore: Default::default(),
             xdg_session_state,
             display_tint: Default::default(),

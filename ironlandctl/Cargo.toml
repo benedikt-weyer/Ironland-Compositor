@@ -17,3 +17,7 @@ toml_edit = "0.25"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
+# `ironlandctl window focus` talks `ironland-window-activation-v1` itself.
+wayland-client = "0.31.15"
+wayland-scanner = "0.31.11"
+wayland-backend = "0.3.17"

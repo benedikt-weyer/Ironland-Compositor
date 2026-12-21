@@ -7,6 +7,7 @@ mod paths;
 mod session;
 mod settings;
 mod shortcuts;
+mod window;
 
 use std::{
     io::{Read, Write},
@@ -90,6 +91,11 @@ enum Command {
         #[command(subcommand)]
         command: SessionCommand,
     },
+    /// Act on windows of the running compositor (e.g. focus one by process).
+    Window {
+        #[command(subcommand)]
+        command: window::WindowCommand,
+    },
     /// Read a full config as JSON from stdin and write it out, replacing
     /// the current file. Intended for the settings GUI's Save button, and
     /// for scripted bulk imports.
@@ -128,6 +134,7 @@ fn main() -> Result<()> {
         Command::Shortcuts { command } => shortcuts_command(&cli.config, command),
         Command::Outputs { command } => outputs_command(&cli.config, command),
         Command::Session { command } => session::run(command),
+        Command::Window { command } => window::run(command),
         Command::Apply { no_apply_live } => apply(&cli.config, *no_apply_live),
         Command::Completions { shell } => {
             clap_complete::generate(

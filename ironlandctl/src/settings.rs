@@ -85,6 +85,10 @@ pub enum SettingKey {
     KeyTrackerKeys,
     #[value(name = "key_tracker.position")]
     KeyTrackerPosition,
+    #[value(name = "window_activation.policy")]
+    WindowActivationPolicy,
+    #[value(name = "window_activation.allowed")]
+    WindowActivationAllowed,
     #[value(name = "appearance.dark_mode")]
     AppearanceDarkMode,
     #[value(name = "workspaces.mode")]
@@ -166,6 +170,8 @@ impl SettingKey {
             KeyTrackerEnabled,
             KeyTrackerKeys,
             KeyTrackerPosition,
+            WindowActivationPolicy,
+            WindowActivationAllowed,
             AppearanceDarkMode,
             WorkspacesMode,
             WorkspacesCount,
@@ -227,6 +233,8 @@ impl SettingKey {
             KeyTrackerEnabled => "key_tracker.enabled",
             KeyTrackerKeys => "key_tracker.keys",
             KeyTrackerPosition => "key_tracker.position",
+            WindowActivationPolicy => "window_activation.policy",
+            WindowActivationAllowed => "window_activation.allowed",
             AppearanceDarkMode => "appearance.dark_mode",
             WorkspacesMode => "workspaces.mode",
             WorkspacesCount => "workspaces.count",
@@ -295,6 +303,11 @@ pub fn get(full: &FullConfig, key: SettingKey) -> String {
         KeyTrackerEnabled => cfg.key_tracker.enabled.to_string(),
         KeyTrackerKeys => cfg.key_tracker.keys.join(","),
         KeyTrackerPosition => overlay_position_str(cfg.key_tracker.position).to_string(),
+        WindowActivationPolicy => {
+            ironland_config::edit::window_activation_policy_str(cfg.window_activation.policy)
+                .to_string()
+        }
+        WindowActivationAllowed => cfg.window_activation.allowed.join(","),
         AppearanceDarkMode => full.appearance.dark_mode.to_string(),
         WorkspacesMode => workspace_mode_str(cfg.workspaces.mode).to_string(),
         WorkspacesCount => cfg.workspaces.count.to_string(),
@@ -407,6 +420,8 @@ fn table_and_leaf(key: SettingKey) -> (&'static [&'static str], &'static str) {
         KeyTrackerEnabled => (&["key_tracker"], "enabled"),
         KeyTrackerKeys => (&["key_tracker"], "keys"),
         KeyTrackerPosition => (&["key_tracker"], "position"),
+        WindowActivationPolicy => (&["window_activation"], "policy"),
+        WindowActivationAllowed => (&["window_activation"], "allowed"),
         AppearanceDarkMode => (&["appearance"], "dark_mode"),
         WorkspacesMode => (&["workspaces"], "mode"),
         WorkspacesCount => (&["workspaces"], "count"),
@@ -558,6 +573,24 @@ pub fn set(doc: &mut DocumentMut, key: SettingKey, raw: &str) -> Result<()> {
             let mut array = toml_edit::Array::new();
             for key in keys {
                 array.push(key);
+            }
+            table[leaf] = value(array);
+        }
+        WindowActivationPolicy => {
+            let policy = match raw {
+                "allow" => "allow",
+                "prompt" => "prompt",
+                "allowlist" => "allowlist",
+                "deny" => "deny",
+                other => bail!("expected allow, prompt, allowlist or deny, got {other:?}"),
+            };
+            table[leaf] = value(policy);
+        }
+        WindowActivationAllowed => {
+            // Program names or absolute executable paths; empty clears the list.
+            let mut array = toml_edit::Array::new();
+            for program in raw.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                array.push(program);
             }
             table[leaf] = value(array);
         }

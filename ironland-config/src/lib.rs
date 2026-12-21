@@ -670,6 +670,83 @@ impl Default for KeyTrackerSettings {
     }
 }
 
+/// Who may bring another program's window to the front by naming a process
+/// (`ironland-window-activation-v1`, e.g. an agent dashboard jumping to the
+/// terminal an agent runs in). See [`WindowActivationSettings`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowActivationPolicy {
+    /// Every program may, without asking.
+    Allow,
+    /// Programs in `allowed` may; any other is asked about once with an
+    /// Allow/Deny prompt, remembered until the compositor restarts.
+    #[default]
+    Prompt,
+    /// Only programs in `allowed` may; all others are refused without a
+    /// prompt.
+    Allowlist,
+    /// No program may.
+    Deny,
+}
+
+/// What [`WindowActivationSettings::decide`] says about one requesting
+/// program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivationDecision {
+    Allow,
+    Prompt,
+    Deny,
+}
+
+/// `[window_activation]`: the permission for focusing a window by process
+/// (switching to its workspace). Programs started inside a VM or from a
+/// sandbox (security context) never get the protocol, whatever this says.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Default)]
+#[serde(default)]
+pub struct WindowActivationSettings {
+    pub policy: WindowActivationPolicy,
+    /// Programs allowed without a prompt (with `prompt` and `allowlist`). An
+    /// absolute path matches that executable exactly; anything else is a
+    /// program name matched against the executable's file name, Nix's
+    /// `.<name>-wrapped` wrapper included (so `agent-beacon` matches
+    /// `/nix/store/…-agent-beacon-0.1.0/bin/.agent-beacon-wrapped`).
+    pub allowed: Vec<String>,
+}
+
+impl WindowActivationSettings {
+    /// Whether the program at `exe` (the kernel-resolved executable path of
+    /// the requesting client) may activate windows.
+    pub fn decide(&self, exe: &str) -> ActivationDecision {
+        let listed = self.allowed.iter().any(|entry| program_matches(entry, exe));
+        match self.policy {
+            WindowActivationPolicy::Allow => ActivationDecision::Allow,
+            WindowActivationPolicy::Deny => ActivationDecision::Deny,
+            WindowActivationPolicy::Prompt if listed => ActivationDecision::Allow,
+            WindowActivationPolicy::Prompt => ActivationDecision::Prompt,
+            WindowActivationPolicy::Allowlist if listed => ActivationDecision::Allow,
+            WindowActivationPolicy::Allowlist => ActivationDecision::Deny,
+        }
+    }
+}
+
+/// Whether allow-list `entry` names the executable at `exe` (see
+/// [`WindowActivationSettings::allowed`]).
+fn program_matches(entry: &str, exe: &str) -> bool {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return false;
+    }
+    if entry.starts_with('/') {
+        return entry == exe;
+    }
+    let file = exe.rsplit('/').next().unwrap_or(exe);
+    file == entry
+        || file
+            .strip_prefix('.')
+            .and_then(|f| f.strip_suffix("-wrapped"))
+            .is_some_and(|f| f == entry)
+}
+
 /// GUI/CLI-only appearance state: the compositor itself has no notion of a
 /// color scheme, so this isn't part of [`Config`] - the compositor's
 /// [`RawConfig`]-equivalent parser simply ignores an `[appearance]` table it
@@ -704,6 +781,7 @@ struct RawConfig {
     performance: PerformanceSettings,
     cinema: CinemaSettings,
     key_tracker: KeyTrackerSettings,
+    window_activation: WindowActivationSettings,
     shortcuts: HashMap<String, Vec<String>>,
     gestures: HashMap<String, Vec<String>>,
     outputs: HashMap<String, OutputSettings>,
@@ -758,6 +836,8 @@ pub struct Config {
     pub cinema: CinemaSettings,
     /// Key-state overlay for finding stuck keys (see [`KeyTrackerSettings`]).
     pub key_tracker: KeyTrackerSettings,
+    /// Focusing a window by process (see [`WindowActivationSettings`]).
+    pub window_activation: WindowActivationSettings,
     /// action name -> key combos, e.g. `"toggle_launcher" -> ["ctrl+space"]`.
     /// Always fully populated: entries not overridden by the config file
     /// keep their built-in default.
@@ -802,6 +882,7 @@ impl Default for Config {
             performance: PerformanceSettings::default(),
             cinema: CinemaSettings::default(),
             key_tracker: KeyTrackerSettings::default(),
+            window_activation: WindowActivationSettings::default(),
             shortcuts: default_shortcuts(),
             gestures: default_gestures(),
             outputs: HashMap::new(),
@@ -1182,6 +1263,7 @@ impl Config {
             performance: raw.performance,
             cinema: raw.cinema,
             key_tracker: raw.key_tracker,
+            window_activation: raw.window_activation,
             shortcuts,
             gestures,
             outputs: raw.outputs,
@@ -1273,6 +1355,7 @@ mod tests {
             performance: PerformanceSettings::default(),
             cinema: CinemaSettings::default(),
             key_tracker: KeyTrackerSettings::default(),
+            window_activation: WindowActivationSettings::default(),
             shortcuts,
             gestures: HashMap::new(),
             outputs: HashMap::new(),
@@ -1650,6 +1733,52 @@ mod tests {
         assert_eq!(raw.cinema.edge_depth_px, 8);
         assert_eq!(raw.cinema.edge_sample_px, 4);
         assert_eq!(raw.cinema.sample_rate_hz, 60);
+    }
+
+    #[test]
+    fn window_activation_defaults_to_prompt_and_matches_programs() {
+        let raw: RawConfig = toml::from_str("").unwrap();
+        let settings = raw.window_activation;
+        assert_eq!(settings.policy, WindowActivationPolicy::Prompt);
+        assert_eq!(
+            settings.decide("/usr/bin/agent-beacon"),
+            ActivationDecision::Prompt
+        );
+
+        let raw: RawConfig = toml::from_str(
+            "[window_activation]\npolicy = \"allowlist\"\nallowed = [\"agent-beacon\", \"/opt/x/bin/tool\"]\n",
+        )
+        .unwrap();
+        let s = raw.window_activation;
+        assert_eq!(s.policy, WindowActivationPolicy::Allowlist);
+        let wrapped = "/nix/store/abc-agent-beacon-0.1.0/bin/.agent-beacon-wrapped";
+        assert_eq!(s.decide(wrapped), ActivationDecision::Allow);
+        assert_eq!(s.decide("/usr/bin/agent-beacon"), ActivationDecision::Allow);
+        assert_eq!(s.decide("/opt/x/bin/tool"), ActivationDecision::Allow);
+        // A path entry only matches that exact path, not the same file name elsewhere.
+        assert_eq!(s.decide("/tmp/tool"), ActivationDecision::Deny);
+        assert_eq!(
+            s.decide("/usr/bin/agent-beacon-evil"),
+            ActivationDecision::Deny
+        );
+        assert_eq!(s.decide("/usr/bin/.agent-beacon"), ActivationDecision::Deny);
+
+        let prompt = WindowActivationSettings {
+            policy: WindowActivationPolicy::Prompt,
+            ..s.clone()
+        };
+        assert_eq!(prompt.decide(wrapped), ActivationDecision::Allow);
+        assert_eq!(prompt.decide("/usr/bin/other"), ActivationDecision::Prompt);
+        let allow = WindowActivationSettings {
+            policy: WindowActivationPolicy::Allow,
+            allowed: vec![],
+        };
+        assert_eq!(allow.decide("/usr/bin/other"), ActivationDecision::Allow);
+        let deny = WindowActivationSettings {
+            policy: WindowActivationPolicy::Deny,
+            ..s
+        };
+        assert_eq!(deny.decide(wrapped), ActivationDecision::Deny);
     }
 
     #[test]

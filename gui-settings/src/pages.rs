@@ -132,6 +132,11 @@ const FOCUS: &[Section] = &[
         fields: &[Field::KeyTrackerEnabled, Field::KeyTrackerKeys],
         hint: "Shows whether each listed key is currently pressed (xkb keysym names, comma-separated, e.g. Control_L, Control_R). Useful for finding a stuck key.",
     },
+    Section {
+        title: "Focusing other programs' windows",
+        fields: &[Field::ActivationPolicy, Field::ActivationAllowed],
+        hint: "Some programs (e.g. an AI agent dashboard) can bring the window of another process to the front, switching to its workspace. Allowed programs are names (matching the executable's file name) or absolute executable paths, comma-separated. Answers given at the prompt last until the compositor restarts. Programs in a VM or sandbox can never do this.",
+    },
 ];
 
 const SESSION: &[Section] = &[

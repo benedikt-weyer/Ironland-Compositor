@@ -36,6 +36,16 @@ ironlandctl session units    # systemd --user services to pick from
 ironlandctl set session.shell_unit desktop-shell.service
 ironlandctl set session.start_shell true
 
+# Who may focus another program's window by process (agent-beacon etc.):
+# allow | prompt (default) | allowlist | deny, plus programs let through.
+ironlandctl set window_activation.policy allowlist
+ironlandctl set window_activation.allowed agent-beacon
+
+# Act on the running compositor: focus the window of a process (or of its
+# closest ancestor with a window, e.g. the terminal a program runs in).
+# Exit 0 = focused, 1 = no window, 2 = refused by the policy or the prompt.
+ironlandctl window focus --pid 12345
+
 # Start over.
 ironlandctl reset
 ```
