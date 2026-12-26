@@ -3,7 +3,7 @@
 //! The source image is decoded once at startup. Per output it's scaled and
 //! center-cropped to fill the output exactly ("cover" fit, like every other
 //! desktop's wallpaper setting), producing a [`MemoryRenderBuffer`] that's
-//! cached and only rebuilt when that output's size changes.
+//! cached per size, so outputs of different sizes don't evict each other's.
 
 use smithay::{
     backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
@@ -15,11 +15,39 @@ use tracing::warn;
 /// the configured one fails to load.
 static DEFAULT_WALLPAPER: &[u8] = include_bytes!("../../resources/wallpaper.webp");
 
+/// How many sizes each cache keeps. Must be at least the number of
+/// differently sized outputs, or they rebuild their buffers every frame.
+const MAX_CACHED: usize = 8;
+
+/// Buffers by key, least recently used first, at most [`MAX_CACHED`].
+#[derive(Debug)]
+struct BufferCache<K>(Vec<(K, MemoryRenderBuffer)>);
+
+impl<K: PartialEq> BufferCache<K> {
+    fn get_or_build(
+        &mut self,
+        key: K,
+        build: impl FnOnce() -> MemoryRenderBuffer,
+    ) -> &MemoryRenderBuffer {
+        let entry = match self.0.iter().position(|(cached, _)| *cached == key) {
+            Some(index) => self.0.remove(index),
+            None => {
+                if self.0.len() >= MAX_CACHED {
+                    self.0.remove(0);
+                }
+                (key, build())
+            }
+        };
+        self.0.push(entry);
+        &self.0.last().expect("just pushed above").1
+    }
+}
+
 #[derive(Debug)]
 pub struct Wallpaper {
     image: image::RgbaImage,
-    cache: Option<(Size<i32, Logical>, MemoryRenderBuffer)>,
-    blur_cache: Option<(Size<i32, Logical>, u32, MemoryRenderBuffer)>,
+    cache: BufferCache<Size<i32, Logical>>,
+    blur_cache: BufferCache<(Size<i32, Logical>, u32)>,
 }
 
 impl Wallpaper {
@@ -39,19 +67,16 @@ impl Wallpaper {
             .unwrap_or_else(default_image);
         Wallpaper {
             image,
-            cache: None,
-            blur_cache: None,
+            cache: BufferCache(Vec::new()),
+            blur_cache: BufferCache(Vec::new()),
         }
     }
 
-    /// The buffer to render for an output of logical `size`, rebuilding it
-    /// only when `size` differs from the last call.
+    /// The buffer to render for an output of logical `size`, built on the
+    /// first call for that size.
     pub fn buffer_for(&mut self, size: Size<i32, Logical>) -> &MemoryRenderBuffer {
-        if self.cache.as_ref().map(|(cached_size, _)| *cached_size) != Some(size) {
-            let buffer = rasterize(&self.image, size);
-            self.cache = Some((size, buffer));
-        }
-        &self.cache.as_ref().expect("just inserted above").1
+        let image = &self.image;
+        self.cache.get_or_build(size, || rasterize(image, size))
     }
 
     /// A Gaussian-blurred copy of the output-sized wallpaper. This is cached
@@ -62,17 +87,11 @@ impl Wallpaper {
         radius: u32,
     ) -> &MemoryRenderBuffer {
         let radius = radius.clamp(1, 50);
-        if self
-            .blur_cache
-            .as_ref()
-            .map(|(cached_size, cached_radius, _)| (*cached_size, *cached_radius))
-            != Some((size, radius))
-        {
-            let rasterized = rasterize_image(&self.image, size);
-            let blurred = image::imageops::blur(&rasterized, radius as f32);
-            self.blur_cache = Some((size, radius, buffer_from_image(&blurred)));
-        }
-        &self.blur_cache.as_ref().expect("just inserted above").2
+        let image = &self.image;
+        self.blur_cache.get_or_build((size, radius), || {
+            let rasterized = rasterize_image(image, size);
+            buffer_from_image(&image::imageops::blur(&rasterized, radius as f32))
+        })
     }
 }
 
@@ -125,29 +144,49 @@ mod tests {
         assert!(image.width() > 0 && image.height() > 0);
     }
 
+    fn empty_buffer() -> MemoryRenderBuffer {
+        buffer_from_image(&image::RgbaImage::new(1, 1))
+    }
+
     #[test]
     fn buffer_for_handles_a_range_of_output_sizes_and_aspect_ratios() {
         let mut wallpaper = Wallpaper::load(None);
 
         for size in [Size::from((1920, 1080)), Size::from((800, 600)), Size::from((3440, 1440))] {
             wallpaper.buffer_for(size);
-            assert_eq!(wallpaper.cache.as_ref().map(|(cached_size, _)| *cached_size), Some(size));
+            assert_eq!(wallpaper.cache.0.last().map(|(cached, _)| *cached), Some(size));
         }
     }
 
     #[test]
-    fn buffer_for_only_rebuilds_when_the_size_changes() {
-        let mut wallpaper = Wallpaper::load(None);
-        let size = Size::from((1280, 720));
+    fn alternating_keys_are_built_once_each() {
+        let mut cache = BufferCache(Vec::new());
+        let mut builds = 0;
 
-        wallpaper.buffer_for(size);
-        assert!(wallpaper.cache.is_some());
+        // Two differently sized outputs rendering in turn.
+        for _ in 0..10 {
+            for key in [1, 2] {
+                cache.get_or_build(key, || {
+                    builds += 1;
+                    empty_buffer()
+                });
+            }
+        }
+        assert_eq!(builds, 2);
+    }
 
-        // Same size again: the cached entry for it is reused rather than
-        // rebuilt (asserting on the outcome, since `MemoryRenderBuffer`
-        // exposes no public identity to compare against directly).
-        wallpaper.buffer_for(size);
-        assert_eq!(wallpaper.cache.as_ref().map(|(cached_size, _)| *cached_size), Some(size));
+    #[test]
+    fn cache_evicts_the_least_recently_used_key() {
+        let mut cache = BufferCache(Vec::new());
+        for key in 0..MAX_CACHED {
+            cache.get_or_build(key, empty_buffer);
+        }
+        cache.get_or_build(0, || panic!("0 is still cached"));
+        cache.get_or_build(MAX_CACHED, empty_buffer);
+
+        assert_eq!(cache.0.len(), MAX_CACHED);
+        assert!(cache.0.iter().any(|(key, _)| *key == 0));
+        assert!(!cache.0.iter().any(|(key, _)| *key == 1));
     }
 
     #[test]
@@ -160,15 +199,10 @@ mod tests {
     fn blurred_buffer_is_cached_by_size_and_radius() {
         let mut wallpaper = Wallpaper::load(None);
         let size = Size::from((320, 200));
-        wallpaper.blurred_buffer_for(size, 8);
-        assert_eq!(
-            wallpaper
-                .blur_cache
-                .as_ref()
-                .map(|(cached_size, radius, _)| (*cached_size, *radius)),
-            Some((size, 8))
-        );
-        wallpaper.blurred_buffer_for(size, 16);
-        assert_eq!(wallpaper.blur_cache.as_ref().map(|(_, radius, _)| *radius), Some(16));
+        for radius in [8, 16, 8, 16] {
+            wallpaper.blurred_buffer_for(size, radius);
+        }
+        let keys: Vec<_> = wallpaper.blur_cache.0.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, [(size, 8), (size, 16)]);
     }
 }
