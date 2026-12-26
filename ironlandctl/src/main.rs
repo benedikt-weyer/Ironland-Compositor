@@ -7,6 +7,7 @@ mod paths;
 mod session;
 mod settings;
 mod shortcuts;
+mod tablets;
 mod window;
 
 use std::{
@@ -22,6 +23,7 @@ use outputs::OutputsCommand;
 use session::SessionCommand;
 use settings::SettingKey;
 use shortcuts::ShortcutsCommand;
+use tablets::TabletsCommand;
 
 #[derive(Parser)]
 #[command(
@@ -86,6 +88,12 @@ enum Command {
         #[command(subcommand)]
         command: OutputsCommand,
     },
+    /// Which monitor each pen or touch device points at (the
+    /// `[input_mapping]` table).
+    Tablets {
+        #[command(subcommand)]
+        command: TabletsCommand,
+    },
     /// Session bring-up (the `[session]` table): which unit is the shell.
     Session {
         #[command(subcommand)]
@@ -133,6 +141,7 @@ fn main() -> Result<()> {
         Command::Reset { yes } => reset(&cli.config, *yes),
         Command::Shortcuts { command } => shortcuts_command(&cli.config, command),
         Command::Outputs { command } => outputs_command(&cli.config, command),
+        Command::Tablets { command } => tablets_command(&cli.config, command),
         Command::Session { command } => session::run(command),
         Command::Window { command } => window::run(command),
         Command::Apply { no_apply_live } => apply(&cli.config, *no_apply_live),
@@ -367,6 +376,39 @@ fn outputs_command(explicit: &Option<PathBuf>, command: &OutputsCommand) -> Resu
             Ok(())
         }
     }
+}
+
+fn tablets_command(explicit: &Option<PathBuf>, command: &TabletsCommand) -> Result<()> {
+    match command {
+        TabletsCommand::List { json } => tablets::list(&Config::load(), *json),
+        TabletsCommand::Detect { json } => {
+            let detected = ironland_config::tablets::detect();
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&detected)?);
+            } else if detected.is_empty() {
+                println!("No pen or touch devices connected.");
+            } else {
+                for tablet in &detected {
+                    println!("{}", tablets::describe(tablet));
+                }
+            }
+        }
+        TabletsCommand::Set { name, output } => {
+            let path = paths::write_path(explicit)?;
+            let mut doc = paths::load_doc(&path)?;
+            tablets::set(&mut doc, name, output);
+            paths::write_atomic(&path, &doc.to_string())?;
+            println!("Assigned {name} to {output} (saved to {})", path.display());
+        }
+        TabletsCommand::Unset { name } => {
+            let path = paths::write_path(explicit)?;
+            let mut doc = paths::load_doc(&path)?;
+            tablets::unset(&mut doc, name);
+            paths::write_atomic(&path, &doc.to_string())?;
+            println!("Unassigned {name} (saved to {})", path.display());
+        }
+    }
+    Ok(())
 }
 
 fn apply(explicit: &Option<PathBuf>, no_apply_live: bool) -> Result<()> {

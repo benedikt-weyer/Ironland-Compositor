@@ -207,6 +207,7 @@ impl App {
                     .reset_page(&mut self.cfg.config, &self.defaults.config),
                 Page::Monitors => {
                     self.cfg.config.outputs.clear();
+                    self.cfg.config.input_mapping.clear();
                     self.monitors.clear_drafts();
                 }
                 page => {
@@ -308,7 +309,9 @@ impl App {
             Page::Shortcuts => {
                 shortcuts::State::page_differs(&self.cfg.config, &self.defaults.config)
             }
-            Page::Monitors => !self.cfg.config.outputs.is_empty(),
+            Page::Monitors => {
+                !self.cfg.config.outputs.is_empty() || !self.cfg.config.input_mapping.is_empty()
+            }
             page => page.fields().any(|f| f.differs(&self.cfg, &self.defaults)),
         }
     }

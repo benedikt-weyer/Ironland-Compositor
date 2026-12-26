@@ -82,7 +82,7 @@ pub fn save(full: &FullConfig) -> Result<PathBuf, String> {
     save_to(&path, full)
 }
 
-fn ensure_table<'a>(doc: &'a mut DocumentMut, key: &str) -> &'a mut Table {
+pub fn ensure_table<'a>(doc: &'a mut DocumentMut, key: &str) -> &'a mut Table {
     if !doc.contains_key(key) {
         doc.insert(key, Item::Table(Table::new()));
     }
@@ -309,6 +309,16 @@ pub fn write_full(doc: &mut DocumentMut, full: &FullConfig) {
         outputs.insert(name.as_str(), Item::Table(out));
     }
     doc["outputs"] = Item::Table(outputs);
+
+    if cfg.input_mapping.is_empty() {
+        doc.remove("input_mapping");
+    } else {
+        let mut mapping = Table::new();
+        for (device, output) in &cfg.input_mapping {
+            mapping[device.as_str()] = value(output.as_str());
+        }
+        doc["input_mapping"] = Item::Table(mapping);
+    }
 }
 
 #[cfg(test)]
@@ -424,6 +434,8 @@ mod tests {
                 ..Default::default()
             },
         );
+        cfg.input_mapping
+            .insert("HUION Huion Tablet_GS1331".into(), "HDMI-A-1".into());
         full.appearance.dark_mode = true;
 
         let mut doc = DocumentMut::new();

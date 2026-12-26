@@ -11,6 +11,7 @@ use iced::{
 use ironland_config::{
     Config, OutputPosition, OutputSettings,
     detect::{DetectedOutput, format_refresh},
+    tablets::Tablet,
 };
 
 use crate::{diagram::Diagram, ui};
@@ -166,6 +167,20 @@ impl std::fmt::Display for RefreshChoice {
     }
 }
 
+/// The monitor a tablet points at: a connector name, or picked by the
+/// compositor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabletTarget {
+    pub output: Option<String>,
+    label: String,
+}
+
+impl std::fmt::Display for TabletTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Primary,
@@ -193,12 +208,15 @@ pub enum Message {
     },
     NewName(String),
     Add,
+    /// Point the named tablet at a connector, or back to automatic.
+    AssignTablet(String, Option<String>),
 }
 
 #[derive(Debug, Default)]
 pub struct State {
     detecting: bool,
     detected: Vec<DetectedOutput>,
+    tablets: Vec<Tablet>,
     detection_error: Option<String>,
     drafts: HashMap<String, PositionDraft>,
     new_name: String,
@@ -224,6 +242,7 @@ impl State {
 
     fn detect(&mut self) -> Task<Message> {
         self.detecting = true;
+        self.tablets = ironland_config::tablets::detect();
         Task::perform(
             crate::blocking(ironland_config::detect::detect),
             Message::Detected,
@@ -301,6 +320,12 @@ impl State {
                 store(cfg, &name, settings);
                 self.drafts.remove(&name);
             }
+            Message::AssignTablet(name, output) => {
+                match output {
+                    Some(output) => cfg.input_mapping.insert(name, output),
+                    None => cfg.input_mapping.remove(&name),
+                };
+            }
             Message::NewName(name) => {
                 self.new_name = name;
                 self.add_error = None;
@@ -376,6 +401,8 @@ impl State {
             content = content.push(self.card(cfg, name));
         }
 
+        content = content.push(self.tablets_section(cfg));
+
         let add = row![
             text_input(
                 "Connector name, e.g. \"eDP-1\" or \"HDMI-A-1\"",
@@ -400,6 +427,61 @@ impl State {
         ));
 
         content.into()
+    }
+
+    /// The connected tablets, and the assigned ones that aren't connected.
+    fn tablets_section<'a>(&'a self, cfg: &'a Config) -> Element<'a, Message> {
+        let mut names: BTreeSet<&str> = cfg.input_mapping.keys().map(String::as_str).collect();
+        names.extend(self.tablets.iter().map(|t| t.name.as_str()));
+        let mut rows: Vec<Element<'a, Message>> = names
+            .into_iter()
+            .map(|name| {
+                let targets = self.tablet_targets(cfg, name);
+                let current = cfg.input_mapping.get(name);
+                let selected = targets
+                    .iter()
+                    .find(|t| t.output.as_ref() == current)
+                    .cloned();
+                ui::setting_row(
+                    name,
+                    pick_list(targets, selected, move |target: TabletTarget| {
+                        Message::AssignTablet(name.to_string(), target.output)
+                    })
+                    .width(Length::Fill),
+                    current.map(|_| Message::AssignTablet(name.to_string(), None)),
+                )
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(ui::hint("No pen or touch devices connected."));
+        }
+        ui::section(
+            "Pen and touch",
+            rows,
+            "The monitor each tablet or touchscreen points at. Automatic picks the monitor of the same physical size; choose one here if several are that size or the wrong one is used.",
+        )
+    }
+
+    /// What `tablet` can be pointed at: automatic, every connected monitor,
+    /// and the assigned one if it isn't connected.
+    fn tablet_targets(&self, cfg: &Config, tablet: &str) -> Vec<TabletTarget> {
+        let mut targets = vec![TabletTarget {
+            output: None,
+            label: "Automatic".into(),
+        }];
+        targets.extend(self.detected.iter().map(|output| TabletTarget {
+            output: Some(output.name.clone()),
+            label: output.description(),
+        }));
+        if let Some(assigned) = cfg.input_mapping.get(tablet)
+            && !self.detected.iter().any(|o| o.name == *assigned)
+        {
+            targets.push(TabletTarget {
+                output: Some(assigned.clone()),
+                label: format!("{assigned} (not connected)"),
+            });
+        }
+        targets
     }
 
     fn card<'a>(&'a self, cfg: &'a Config, name: String) -> Element<'a, Message> {
@@ -728,6 +810,32 @@ mod tests {
         assert!(cfg.outputs.contains_key("DP-1"));
         let _ = state.update(&mut cfg, Message::Primary("DP-1".into(), false));
         assert!(!cfg.outputs.contains_key("DP-1"));
+    }
+
+    #[test]
+    fn a_tablet_can_be_assigned_and_set_back_to_automatic() {
+        let mut cfg = Config::default();
+        let mut state = State {
+            detected: vec![output("DP-1", 0, 1920, 1080)],
+            ..Default::default()
+        };
+        let assign = |target: Option<&str>| {
+            Message::AssignTablet("Pen".into(), target.map(str::to_string))
+        };
+        let _ = state.update(&mut cfg, assign(Some("HDMI-A-1")));
+        assert_eq!(cfg.input_mapping["Pen"], "HDMI-A-1");
+        // The assigned monitor stays selectable while it is unplugged.
+        let targets: Vec<_> = state
+            .tablet_targets(&cfg, "Pen")
+            .into_iter()
+            .map(|t| t.output)
+            .collect();
+        assert_eq!(
+            targets,
+            [None, Some("DP-1".into()), Some("HDMI-A-1".into())]
+        );
+        let _ = state.update(&mut cfg, assign(None));
+        assert!(cfg.input_mapping.is_empty());
     }
 
     #[test]

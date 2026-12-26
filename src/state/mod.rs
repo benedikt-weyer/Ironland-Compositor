@@ -271,6 +271,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub cursor_status: CursorImageStatus,
     /// Who set [`Self::cursor_status`]; see [`Self::reset_stale_cursor`].
     pub cursor_owner: CursorOwner,
+    /// The connected pen and touch devices, by device id, to find the output
+    /// each one points at.
+    pub(crate) absolute_devices: HashMap<String, crate::input_handler::AbsoluteDevice>,
     pub seat_name: String,
     pub seat: Seat<AnvilState<BackendData>>,
     pub clock: Clock<Monotonic>,
@@ -748,6 +751,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             held_shortcut_keys: HashMap::new(),
             cursor_status: CursorImageStatus::default_named(),
             cursor_owner: CursorOwner::Pointer(None),
+            absolute_devices: HashMap::new(),
             seat_name,
             seat,
             pointer,

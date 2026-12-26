@@ -31,6 +31,7 @@
 pub mod detect;
 #[cfg(feature = "tools")]
 pub mod edit;
+pub mod tablets;
 #[cfg(feature = "tools")]
 pub mod units;
 
@@ -785,6 +786,7 @@ struct RawConfig {
     shortcuts: HashMap<String, Vec<String>>,
     gestures: HashMap<String, Vec<String>>,
     outputs: HashMap<String, OutputSettings>,
+    input_mapping: BTreeMap<String, String>,
     workspaces: WorkspaceSettings,
     window_animations: WindowAnimationSettings,
 }
@@ -853,6 +855,11 @@ pub struct Config {
     /// not present here use [`OutputSettings::default`] (auto-placed,
     /// extended, not primary).
     pub outputs: HashMap<String, OutputSettings>,
+    /// pen/touch device name (see [`tablets::hardware_name`]) -> connector
+    /// name of the monitor it points at. A device not listed here, or whose
+    /// monitor isn't connected, is matched to a monitor automatically.
+    #[serde(default)]
+    pub input_mapping: BTreeMap<String, String>,
     /// Virtual desktop settings (see [`WorkspaceSettings`]).
     pub workspaces: WorkspaceSettings,
     /// Bouncy grow-in/reflow animation for auto-tiled windows (see
@@ -886,6 +893,7 @@ impl Default for Config {
             shortcuts: default_shortcuts(),
             gestures: default_gestures(),
             outputs: HashMap::new(),
+            input_mapping: BTreeMap::new(),
             workspaces: WorkspaceSettings::default(),
             window_animations: WindowAnimationSettings::default(),
         }
@@ -1267,6 +1275,7 @@ impl Config {
             shortcuts,
             gestures,
             outputs: raw.outputs,
+            input_mapping: raw.input_mapping,
             workspaces: raw.workspaces,
             window_animations: raw.window_animations,
         })
@@ -1359,6 +1368,7 @@ mod tests {
             shortcuts,
             gestures: HashMap::new(),
             outputs: HashMap::new(),
+            input_mapping: BTreeMap::new(),
             workspaces: WorkspaceSettings::default(),
             window_animations: WindowAnimationSettings::default(),
         };

@@ -97,6 +97,10 @@ in
       (`right_of`/`left_of`/`above`/`below`, each an output name) or at an
       absolute `{ x, y }`. An output not listed here is auto-placed to the
       right of the others, matching the compositor's previous behavior.
+      `input_mapping` assigns a pen or touch device (named as `ironlandctl
+      tablets detect` prints it) to an output, e.g. `"HUION Huion
+      Tablet_GS1331" = "HDMI-A-1"`; a device not listed is matched to the
+      output of the same physical size.
       Gaussian background blur for translucent application windows is under
       `blur`, with `enabled` (default false) and `radius` (default 12). The
       mouse cursor theme is under `cursor`: `theme` (an installed Xcursor

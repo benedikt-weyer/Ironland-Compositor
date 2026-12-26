@@ -43,9 +43,8 @@ use smithay::wayland::seat::WaylandFocus;
 
 use smithay::backend::input::AbsolutePositionEvent;
 
-#[cfg(any(feature = "winit", feature = "x11"))]
 use smithay::output::Output;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 use crate::state::Backend;
 #[cfg(feature = "udev")]
@@ -83,6 +82,7 @@ mod windowed;
 
 pub(crate) use actions::*;
 pub(crate) use gestures::{GestureTracker, compile_gesture_bindings};
+pub(crate) use touch::AbsoluteDevice;
 
 impl<BackendData: Backend> AnvilState<BackendData> {
     fn on_device_added<B: InputBackend>(&mut self, device: B::Device) {

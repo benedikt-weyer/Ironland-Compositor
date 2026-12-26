@@ -481,10 +481,19 @@ pub fn run_udev() {
                     }
                     data.backend_data.keyboards.push(device.clone());
                 }
-            } else if let InputEvent::DeviceRemoved { ref device } = event
-                && device.has_capability(DeviceCapability::Keyboard) {
+                if device.has_capability(DeviceCapability::TabletTool)
+                    || device.has_capability(DeviceCapability::Touch)
+                {
+                    let id = device.sysname().to_owned();
+                    let absolute = crate::input_handler::AbsoluteDevice::new(&id, device.size());
+                    data.absolute_devices.insert(id, absolute);
+                }
+            } else if let InputEvent::DeviceRemoved { ref device } = event {
+                data.absolute_devices.remove(device.sysname());
+                if device.has_capability(DeviceCapability::Keyboard) {
                     data.backend_data.keyboards.retain(|item| item != device);
                 }
+            }
 
             data.process_input_event(&dh, event);
             data.request_redraw();
