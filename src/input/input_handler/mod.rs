@@ -307,11 +307,8 @@ impl AnvilState<UdevData> {
                             Transform::Flipped270 => Transform::Normal,
                         };
                         output.change_current_state(None, Some(new_transform), None, None);
-                        crate::shell::fixup_positions(
-                            &mut self.space,
-                            self.pointer.current_location(),
-                        );
-                        crate::shell::tiling::retile_all_outputs(self);
+                        self.apply_output_positions();
+                        self.fit_to_turned_outputs();
                         self.backend_data.reset_buffers(&output);
                     }
                 }

@@ -25,7 +25,9 @@ impl AnvilState<UdevData> {
                 let frame = tablet::tool::AxisFrame {
                     pressure: evt.pressure_has_changed().then(|| evt.pressure()),
                     distance: evt.distance_has_changed().then(|| evt.distance()),
-                    tilt: evt.tilt_has_changed().then(|| evt.tilt()),
+                    tilt: evt
+                        .tilt_has_changed()
+                        .then(|| self.tilt_transformed(&evt.device().id(), evt.tilt())),
                     rotation: evt.rotation_has_changed().then(|| evt.rotation()),
                     slider: evt.slider_has_changed().then(|| evt.slider_position()),
                     wheel: evt
@@ -84,7 +86,9 @@ impl AnvilState<UdevData> {
                 let frame = tablet::tool::AxisFrame {
                     pressure: evt.pressure_has_changed().then(|| evt.pressure()),
                     distance: evt.distance_has_changed().then(|| evt.distance()),
-                    tilt: evt.tilt_has_changed().then(|| evt.tilt()),
+                    tilt: evt
+                        .tilt_has_changed()
+                        .then(|| self.tilt_transformed(&evt.device().id(), evt.tilt())),
                     rotation: evt.rotation_has_changed().then(|| evt.rotation()),
                     slider: evt.slider_has_changed().then(|| evt.slider_position()),
                     wheel: evt

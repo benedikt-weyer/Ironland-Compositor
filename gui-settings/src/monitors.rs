@@ -9,7 +9,7 @@ use iced::{
     widget::{button, column, container, pick_list, row, text, text_input},
 };
 use ironland_config::{
-    Config, OutputPosition, OutputSettings,
+    Config, InputDeviceSettings, OutputPosition, OutputSettings, Rotation,
     detect::{DetectedOutput, format_refresh},
     tablets::Tablet,
 };
@@ -182,9 +182,31 @@ impl std::fmt::Display for TabletTarget {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RotationChoice(pub Rotation);
+
+const ROTATIONS: [RotationChoice; 4] = [
+    RotationChoice(Rotation::None),
+    RotationChoice(Rotation::Quarter),
+    RotationChoice(Rotation::Half),
+    RotationChoice(Rotation::ThreeQuarters),
+];
+
+impl std::fmt::Display for RotationChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            Rotation::None => "Not rotated",
+            Rotation::Quarter => "90° clockwise",
+            Rotation::Half => "180°",
+            Rotation::ThreeQuarters => "90° counter-clockwise",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Primary,
     Refresh,
+    Rotation,
     Position,
 }
 
@@ -194,6 +216,7 @@ pub enum Message {
     Detected(Result<Vec<DetectedOutput>, String>),
     Primary(String, bool),
     Refresh(String, RefreshChoice),
+    Rotate(String, Rotation),
     Mode(String, PositionMode),
     Target(String, String),
     X(String, String),
@@ -210,6 +233,7 @@ pub enum Message {
     Add,
     /// Point the named tablet at a connector, or back to automatic.
     AssignTablet(String, Option<String>),
+    RotateTablet(String, Rotation),
 }
 
 #[derive(Debug, Default)]
@@ -230,6 +254,15 @@ fn store(cfg: &mut Config, name: &str, settings: OutputSettings) {
         cfg.outputs.remove(name);
     } else {
         cfg.outputs.insert(name.to_string(), settings);
+    }
+}
+
+/// Like [`store`], for a tablet.
+fn store_tablet(cfg: &mut Config, name: String, settings: InputDeviceSettings) {
+    if settings == InputDeviceSettings::default() {
+        cfg.input_devices.remove(&name);
+    } else {
+        cfg.input_devices.insert(name, settings);
     }
 }
 
@@ -292,6 +325,11 @@ impl State {
                 settings.refresh_rate = choice.0;
                 store(cfg, &name, settings);
             }
+            Message::Rotate(name, rotation) => {
+                let mut settings = cfg.output_settings(&name);
+                settings.rotation = rotation;
+                store(cfg, &name, settings);
+            }
             Message::Mode(name, mode) => self.edit_draft(cfg, &name, |d| d.mode = mode),
             Message::Target(name, target) => self.edit_draft(cfg, &name, |d| d.target = target),
             Message::X(name, x) => self.edit_draft(cfg, &name, |d| d.x = x),
@@ -301,6 +339,7 @@ impl State {
                 match part {
                     Part::Primary => settings.primary = false,
                     Part::Refresh => settings.refresh_rate = None,
+                    Part::Rotation => settings.rotation = Rotation::None,
                     Part::Position => {
                         settings.mirror_of = None;
                         settings.position = None;
@@ -321,10 +360,19 @@ impl State {
                 self.drafts.remove(&name);
             }
             Message::AssignTablet(name, output) => {
-                match output {
-                    Some(output) => cfg.input_mapping.insert(name, output),
-                    None => cfg.input_mapping.remove(&name),
-                };
+                let settings = cfg.input_device_settings(&name);
+                store_tablet(cfg, name, InputDeviceSettings { output, ..settings });
+            }
+            Message::RotateTablet(name, rotation) => {
+                let settings = cfg.input_device_settings(&name);
+                store_tablet(
+                    cfg,
+                    name,
+                    InputDeviceSettings {
+                        rotation,
+                        ..settings
+                    },
+                );
             }
             Message::NewName(name) => {
                 self.new_name = name;
@@ -431,25 +479,40 @@ impl State {
 
     /// The connected tablets, and the assigned ones that aren't connected.
     fn tablets_section<'a>(&'a self, cfg: &'a Config) -> Element<'a, Message> {
-        let mut names: BTreeSet<&str> = cfg.input_mapping.keys().map(String::as_str).collect();
+        let mut names: BTreeSet<&str> = cfg.input_devices.keys().map(String::as_str).collect();
         names.extend(self.tablets.iter().map(|t| t.name.as_str()));
         let mut rows: Vec<Element<'a, Message>> = names
             .into_iter()
-            .map(|name| {
-                let targets = self.tablet_targets(cfg, name);
-                let current = cfg.input_mapping.get(name);
+            .flat_map(|name| {
+                let settings = cfg.input_device_settings(name);
+                let targets = self.tablet_targets(&settings);
                 let selected = targets
                     .iter()
-                    .find(|t| t.output.as_ref() == current)
+                    .find(|t| t.output == settings.output)
                     .cloned();
-                ui::setting_row(
+                let monitor = ui::setting_row(
                     name,
                     pick_list(targets, selected, move |target: TabletTarget| {
                         Message::AssignTablet(name.to_string(), target.output)
                     })
                     .width(Length::Fill),
-                    current.map(|_| Message::AssignTablet(name.to_string(), None)),
-                )
+                    settings
+                        .output
+                        .is_some()
+                        .then(|| Message::AssignTablet(name.to_string(), None)),
+                );
+                let rotation = ui::setting_row(
+                    "Input rotation",
+                    pick_list(
+                        ROTATIONS,
+                        Some(RotationChoice(settings.rotation)),
+                        move |choice| Message::RotateTablet(name.to_string(), choice.0),
+                    )
+                    .width(Length::Fill),
+                    (settings.rotation != Rotation::None)
+                        .then(|| Message::RotateTablet(name.to_string(), Rotation::None)),
+                );
+                [monitor, rotation]
             })
             .collect();
         if rows.is_empty() {
@@ -458,13 +521,13 @@ impl State {
         ui::section(
             "Pen and touch",
             rows,
-            "The monitor each tablet or touchscreen points at. Automatic picks the monitor of the same physical size; choose one here if several are that size or the wrong one is used.",
+            "The monitor each tablet or touchscreen points at. Automatic picks the monitor of the same physical size; choose one here if several are that size or the wrong one is used. Input follows the monitor's rotation by itself; the input rotation is added to that, for a tablet that is turned differently from its monitor.",
         )
     }
 
-    /// What `tablet` can be pointed at: automatic, every connected monitor,
+    /// What a tablet can be pointed at: automatic, every connected monitor,
     /// and the assigned one if it isn't connected.
-    fn tablet_targets(&self, cfg: &Config, tablet: &str) -> Vec<TabletTarget> {
+    fn tablet_targets(&self, settings: &InputDeviceSettings) -> Vec<TabletTarget> {
         let mut targets = vec![TabletTarget {
             output: None,
             label: "Automatic".into(),
@@ -473,7 +536,7 @@ impl State {
             output: Some(output.name.clone()),
             label: output.description(),
         }));
-        if let Some(assigned) = cfg.input_mapping.get(tablet)
+        if let Some(assigned) = &settings.output
             && !self.detected.iter().any(|o| o.name == *assigned)
         {
             targets.push(TabletTarget {
@@ -548,7 +611,18 @@ impl State {
                 .then(|| Message::ResetPart(name.clone(), Part::Position)),
         );
 
-        let mut rows = vec![primary, refresh, position];
+        let rotation = ui::setting_row(
+            "Rotation",
+            pick_list(ROTATIONS, Some(RotationChoice(settings.rotation)), {
+                let name = name.clone();
+                move |choice| Message::Rotate(name.clone(), choice.0)
+            })
+            .width(Length::Fill),
+            (settings.rotation != Rotation::None)
+                .then(|| Message::ResetPart(name.clone(), Part::Rotation)),
+        );
+
+        let mut rows = vec![primary, refresh, rotation, position];
         match draft.mode {
             PositionMode::Auto => {}
             PositionMode::Absolute => {
@@ -619,20 +693,26 @@ pub struct LogicalRect {
 }
 
 /// Where each connected monitor ends up with the configured placements
-/// applied over the positions the compositor reports now, in the order of
+/// and rotations applied over what the compositor reports now, in the order of
 /// `outputs`. Relative placements may refer to each other in any order, so
 /// the pass is repeated once per monitor to settle chains.
 pub fn effective_rects(outputs: &[DetectedOutput], cfg: &Config) -> Vec<(String, LogicalRect)> {
     let mut rects: HashMap<&str, LogicalRect> = outputs
         .iter()
         .map(|o| {
+            let turned = cfg.output_settings(&o.name).rotation.is_sideways() != o.sideways;
+            let (width, height) = if turned {
+                (o.height, o.width)
+            } else {
+                (o.width, o.height)
+            };
             (
                 o.name.as_str(),
                 LogicalRect {
                     x: o.x,
                     y: o.y,
-                    width: o.width,
-                    height: o.height,
+                    width,
+                    height,
                 },
             )
         })
@@ -696,6 +776,7 @@ mod tests {
             scale: 1,
             current_refresh: 60_000,
             refresh_rates: vec![60_000],
+            sideways: false,
         }
     }
 
@@ -823,10 +904,13 @@ mod tests {
             Message::AssignTablet("Pen".into(), target.map(str::to_string))
         };
         let _ = state.update(&mut cfg, assign(Some("HDMI-A-1")));
-        assert_eq!(cfg.input_mapping["Pen"], "HDMI-A-1");
+        assert_eq!(
+            cfg.input_devices["Pen"].output.as_deref(),
+            Some("HDMI-A-1")
+        );
         // The assigned monitor stays selectable while it is unplugged.
         let targets: Vec<_> = state
-            .tablet_targets(&cfg, "Pen")
+            .tablet_targets(&cfg.input_device_settings("Pen"))
             .into_iter()
             .map(|t| t.output)
             .collect();
@@ -834,8 +918,30 @@ mod tests {
             targets,
             [None, Some("DP-1".into()), Some("HDMI-A-1".into())]
         );
+        // Its rotation is kept apart from its monitor.
+        let rotate = |rotation| Message::RotateTablet("Pen".into(), rotation);
+        let _ = state.update(&mut cfg, rotate(Rotation::Half));
         let _ = state.update(&mut cfg, assign(None));
-        assert!(cfg.input_mapping.is_empty());
+        assert_eq!(cfg.input_devices["Pen"].rotation, Rotation::Half);
+        let _ = state.update(&mut cfg, rotate(Rotation::None));
+        assert!(cfg.input_devices.is_empty());
+    }
+
+    #[test]
+    fn a_turned_monitor_is_drawn_turned_once() {
+        let mut outputs = [output("A", 0, 1920, 1080)];
+        let mut cfg = Config::default();
+        let mut state = State::default();
+        let _ = state.update(&mut cfg, Message::Rotate("A".into(), Rotation::Quarter));
+        let size = |outputs: &[DetectedOutput], cfg: &Config| {
+            let rect = effective_rects(outputs, cfg)[0].1;
+            (rect.width, rect.height)
+        };
+        assert_eq!(size(&outputs, &cfg), (1080, 1920));
+        // Once the compositor applied it, its size already is the turned one.
+        outputs[0].sideways = true;
+        (outputs[0].width, outputs[0].height) = (1080, 1920);
+        assert_eq!(size(&outputs, &cfg), (1080, 1920));
     }
 
     #[test]

@@ -16,6 +16,9 @@ pub struct DetectedOutput {
     pub scale: i32,
     pub current_refresh: i32,
     pub refresh_rates: Vec<i32>,
+    /// Whether the picture is turned by 90° or 270°, i.e. `width` and
+    /// `height` are the panel's the other way round.
+    pub sideways: bool,
 }
 
 impl DetectedOutput {
@@ -90,6 +93,9 @@ pub fn parse_wayland_info(data: &str) -> Vec<DetectedOutput> {
             let mode = &modes[i];
             out.width = mode.width / out.scale;
             out.height = mode.height / out.scale;
+            if out.sideways {
+                std::mem::swap(&mut out.width, &mut out.height);
+            }
             out.current_refresh = mode.refresh;
             let mut rates: Vec<i32> = modes
                 .iter()
@@ -126,6 +132,7 @@ pub fn parse_wayland_info(data: &str) -> Vec<DetectedOutput> {
                     scale: 1,
                     current_refresh: 0,
                     refresh_rates: Vec::new(),
+                    sideways: false,
                 });
             }
             continue;
@@ -155,6 +162,9 @@ pub fn parse_wayland_info(data: &str) -> Vec<DetectedOutput> {
             && let Some(rest) = trimmed.strip_prefix("name: ")
         {
             out.name = rest.trim().trim_matches('\'').to_string();
+        }
+        if let Some((_, transform)) = trimmed.split_once("output_transform: ") {
+            out.sideways = transform.contains("90") || transform.contains("270");
         }
         if let Some(rest) = trimmed.strip_prefix("width: ") {
             if let Some((width, rest)) = rest.split_once(" px, height: ")
@@ -227,8 +237,26 @@ interface: 'wl_seat', version: 8, name: 9
                 scale: 1,
                 current_refresh: 59_950,
                 refresh_rates: vec![59_950, 74_997],
+                sideways: false,
             }]
         );
+    }
+
+    #[test]
+    fn a_turned_monitor_has_its_sides_swapped() {
+        let data = "interface: 'wl_output', version: 4, name: 8
+\tx: 0, y: 0, scale: 1,
+\tphysical_width: 290 mm, physical_height: 170 mm,
+\tmake: 'HAT', model: 'Kamvas 13',
+\tsubpixel_orientation: unknown, output_transform: 270°,
+\tmode:
+\t\twidth: 1920 px, height: 1080 px, refresh: 60.000 Hz,
+\t\tflags: current preferred
+\tname: 'HDMI-A-1'
+";
+        let output = &parse_wayland_info(data)[0];
+        assert!(output.sideways);
+        assert_eq!((output.width, output.height), (1080, 1920));
     }
 
     #[test]

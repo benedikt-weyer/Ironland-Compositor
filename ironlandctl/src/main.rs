@@ -88,8 +88,8 @@ enum Command {
         #[command(subcommand)]
         command: OutputsCommand,
     },
-    /// Which monitor each pen or touch device points at (the
-    /// `[input_mapping]` table).
+    /// Pen and touch devices: their monitor and rotation (the
+    /// `[input_devices]` table).
     Tablets {
         #[command(subcommand)]
         command: TabletsCommand,
@@ -393,19 +393,19 @@ fn tablets_command(explicit: &Option<PathBuf>, command: &TabletsCommand) -> Resu
                 }
             }
         }
-        TabletsCommand::Set { name, output } => {
+        TabletsCommand::Set { name, args } => {
             let path = paths::write_path(explicit)?;
             let mut doc = paths::load_doc(&path)?;
-            tablets::set(&mut doc, name, output);
+            tablets::set(&mut doc, name, args);
             paths::write_atomic(&path, &doc.to_string())?;
-            println!("Assigned {name} to {output} (saved to {})", path.display());
+            println!("Updated {name} (saved to {})", path.display());
         }
         TabletsCommand::Unset { name } => {
             let path = paths::write_path(explicit)?;
             let mut doc = paths::load_doc(&path)?;
             tablets::unset(&mut doc, name);
             paths::write_atomic(&path, &doc.to_string())?;
-            println!("Unassigned {name} (saved to {})", path.display());
+            println!("Removed {name} (saved to {})", path.display());
         }
     }
     Ok(())

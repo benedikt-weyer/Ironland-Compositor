@@ -15,7 +15,7 @@ use std::{
 
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
-use crate::{CapsLockRemap, FullConfig, OutputPosition, WorkspaceMode, WorkspaceTransitionAxis};
+use crate::{CapsLockRemap, FullConfig, OutputPosition, Rotation, WorkspaceMode, WorkspaceTransitionAxis};
 
 /// Reads `path` as a [`DocumentMut`], or an empty document if the file
 /// doesn't exist yet.
@@ -280,6 +280,12 @@ pub fn write_full(doc: &mut DocumentMut, full: &FullConfig) {
         if let Some(rate) = settings.refresh_rate {
             out.insert("refresh_rate", value(i64::from(rate)));
         }
+        if settings.rotation != Rotation::None {
+            out.insert(
+                "rotation",
+                value(i64::from(settings.rotation.degrees())),
+            );
+        }
         if let Some(target) = &settings.mirror_of {
             out.insert("mirror_of", value(target.as_str()));
         }
@@ -310,21 +316,26 @@ pub fn write_full(doc: &mut DocumentMut, full: &FullConfig) {
     }
     doc["outputs"] = Item::Table(outputs);
 
-    if cfg.input_mapping.is_empty() {
-        doc.remove("input_mapping");
+    if cfg.input_devices.is_empty() {
+        doc.remove("input_devices");
     } else {
-        let mut mapping = Table::new();
-        for (device, output) in &cfg.input_mapping {
-            mapping[device.as_str()] = value(output.as_str());
+        let mut devices = Table::new();
+        for (name, settings) in &cfg.input_devices {
+            let mut device = Table::new();
+            set_optional_str(&mut device, "output", settings.output.as_deref());
+            if settings.rotation != Rotation::None {
+                device["rotation"] = value(i64::from(settings.rotation.degrees()));
+            }
+            devices.insert(name, Item::Table(device));
         }
-        doc["input_mapping"] = Item::Table(mapping);
+        doc["input_devices"] = Item::Table(devices);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AppearanceSettings, CapsLockRemap, Config, OutputSettings, OverlayPosition};
+    use crate::{AppearanceSettings, CapsLockRemap, Config, InputDeviceSettings, OutputSettings, OverlayPosition};
 
     /// Parses what [`write_full`] produced the way the compositor would.
     fn read_back(doc: &DocumentMut) -> FullConfig {
@@ -408,6 +419,7 @@ mod tests {
             OutputSettings {
                 primary: true,
                 refresh_rate: Some(59_940),
+                rotation: Rotation::Quarter,
                 ..Default::default()
             },
         );
@@ -434,8 +446,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        cfg.input_mapping
-            .insert("HUION Huion Tablet_GS1331".into(), "HDMI-A-1".into());
+        cfg.input_devices.insert(
+            "HUION Huion Tablet_GS1331".into(),
+            InputDeviceSettings {
+                output: Some("HDMI-A-1".into()),
+                rotation: Rotation::Half,
+            },
+        );
         full.appearance.dark_mode = true;
 
         let mut doc = DocumentMut::new();

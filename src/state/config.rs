@@ -95,6 +95,14 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         if self.config.outputs != old_config.outputs {
             BackendData::apply_output_config(self, &old_config);
             self.apply_output_positions();
+            let turned = self.space.outputs().any(|output| {
+                let name = output.name();
+                self.config.output_settings(&name).rotation
+                    != old_config.output_settings(&name).rotation
+            });
+            if turned {
+                self.fit_to_turned_outputs();
+            }
         }
         if self.config.cursor != old_config.cursor {
             BackendData::apply_cursor_config(self);
@@ -102,7 +110,22 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::ext_workspace::ext_workspace_sync(self);
     }
 
-    pub(super) fn apply_output_positions(&mut self) {
+    /// Refits everything that depends on the outputs' shape after one was
+    /// turned: panels, windows and running screen captures.
+    pub(crate) fn fit_to_turned_outputs(&mut self) {
+        for output in self.space.outputs() {
+            smithay::desktop::layer_map_for_output(output).arrange();
+        }
+        crate::shell::fixup_windows(&mut self.space, self.pointer.current_location());
+        crate::shell::tiling::retile_all_outputs(self);
+        for session in &self.screencopy.sessions {
+            if let Some(constraints) = crate::screencopy::source_constraints(&session.source()) {
+                session.update_constraints(constraints);
+            }
+        }
+    }
+
+    pub(crate) fn apply_output_positions(&mut self) {
         let mut pending: Vec<Output> = self.space.outputs().cloned().collect();
         let connected_names: Vec<String> = pending.iter().map(Output::name).collect();
         let mut placed: Vec<(String, Rectangle<i32, Logical>)> = Vec::new();

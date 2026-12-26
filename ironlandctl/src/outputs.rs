@@ -4,7 +4,7 @@
 
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
-use ironland_config::{Config, OutputPosition, OutputSettings};
+use ironland_config::{Config, OutputPosition, OutputSettings, Rotation};
 use toml_edit::{DocumentMut, Item, Table, value};
 
 #[derive(Debug, Subcommand)]
@@ -52,6 +52,10 @@ pub struct SetArgs {
     /// Let the compositor pick the refresh rate automatically.
     #[arg(long)]
     pub auto_refresh: bool,
+
+    /// Turn the picture clockwise by 0, 90, 180 or 270 degrees.
+    #[arg(long, value_name = "DEGREES")]
+    pub rotation: Option<Rotation>,
 
     /// Duplicate ("mirror") another output instead of extending the desktop.
     #[arg(long, value_name = "CONNECTOR", conflicts_with_all = ["right_of", "left_of", "above", "below", "x", "auto_position"])]
@@ -126,6 +130,9 @@ fn describe(settings: &OutputSettings) -> String {
         Some(mhz) => parts.push(format!("refresh={:.3}Hz", f64::from(mhz) / 1000.0)),
         None => parts.push("refresh=auto".to_string()),
     }
+    if settings.rotation != Rotation::None {
+        parts.push(format!("rotated {}°", settings.rotation.degrees()));
+    }
     if let Some(target) = &settings.mirror_of {
         parts.push(format!("mirrors {target}"));
     } else {
@@ -171,6 +178,14 @@ pub fn set(doc: &mut DocumentMut, name: &str, args: &SetArgs) -> Result<()> {
             bail!("refresh rate must be positive, got {hz}");
         }
         out["refresh_rate"] = value((hz * 1000.0).round() as i64);
+    }
+
+    match args.rotation {
+        Some(Rotation::None) => {
+            out.remove("rotation");
+        }
+        Some(rotation) => out["rotation"] = value(i64::from(rotation.degrees())),
+        None => {}
     }
 
     if args.auto_position {

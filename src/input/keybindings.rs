@@ -5,10 +5,10 @@
 //! depend on, so it can stay a lightweight build for `ironlandctl` and the
 //! settings GUI.
 
-use ironland_config::{Config, KeyboardSettings, OutputPosition, OutputSettings, is_shortcut_action, known_actions};
+use ironland_config::{Config, KeyboardSettings, OutputPosition, OutputSettings, Rotation, is_shortcut_action, known_actions};
 use smithay::{
     input::keyboard::{Keysym, ModifiersState, XkbConfig, xkb},
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle, Size, Transform},
 };
 use tracing::warn;
 
@@ -147,6 +147,17 @@ pub fn super_tap_action(config: &Config) -> Option<&str> {
     }
 
     candidates.into_iter().next()
+}
+
+/// The transform of an output whose picture is turned clockwise by
+/// `rotation`. Output transforms count the other way round.
+pub fn output_transform(rotation: Rotation) -> Transform {
+    match rotation {
+        Rotation::None => Transform::Normal,
+        Rotation::Quarter => Transform::_270,
+        Rotation::Half => Transform::_180,
+        Rotation::ThreeQuarters => Transform::_90,
+    }
 }
 
 /// Resolves where a newly-connecting output named `name`, with logical size

@@ -275,8 +275,9 @@ impl AnvilState<UdevData> {
                 .outputs()
                 .map(|o| (o.name(), self.space.output_geometry(o).unwrap()))
                 .collect();
-            let logical_size: Size<i32, Logical> =
-                (drm_mode.size().0 as i32, drm_mode.size().1 as i32).into();
+            let transform = crate::keybindings::output_transform(output_settings.rotation);
+            let logical_size: Size<i32, Logical> = transform
+                .transform_size((drm_mode.size().0 as i32, drm_mode.size().1 as i32).into());
             let position = crate::keybindings::resolve_output_position(
                 &output_settings,
                 &output.name(),
@@ -285,7 +286,7 @@ impl AnvilState<UdevData> {
             );
 
             output.set_preferred(wl_mode);
-            output.change_current_state(Some(wl_mode), None, None, Some(position));
+            output.change_current_state(Some(wl_mode), Some(transform), None, Some(position));
             self.space.map_output(&output, position);
             if !reused {
                 crate::shell::workspace::init_output(&self.config, &self.space, &output);

@@ -92,15 +92,16 @@ in
       per-monitor settings under `outputs.<connector-name>` (e.g.
       `outputs."eDP-1"`, `outputs."HDMI-A-1"`): `primary` marks the main
       monitor, `refresh_rate` selects its refresh rate in millihertz,
+      `rotation` turns its picture clockwise by 90, 180 or 270 degrees,
       `mirror_of` duplicates another output's position onto this one, and
       `position` places this output relative to another
       (`right_of`/`left_of`/`above`/`below`, each an output name) or at an
       absolute `{ x, y }`. An output not listed here is auto-placed to the
       right of the others, matching the compositor's previous behavior.
-      `input_mapping` assigns a pen or touch device (named as `ironlandctl
-      tablets detect` prints it) to an output, e.g. `"HUION Huion
-      Tablet_GS1331" = "HDMI-A-1"`; a device not listed is matched to the
-      output of the same physical size.
+      Pen and touch devices are under `input_devices."<name>"`, named as
+      `ironlandctl tablets detect` prints them: `output` is the output the
+      device points at (by default the one of the same physical size), and
+      `rotation` turns its input on top of that output's rotation.
       Gaussian background blur for translucent application windows is under
       `blur`, with `enabled` (default false) and `radius` (default 12). The
       mouse cursor theme is under `cursor`: `theme` (an installed Xcursor

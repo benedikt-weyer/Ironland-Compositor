@@ -1158,7 +1158,14 @@ pub(super) fn capture_udev_frame<'a, B, F, E>(
         return;
     }
 
-    crate::screencopy::fulfill(pending, renderer, &fb, size, presented);
+    crate::screencopy::fulfill(
+        pending,
+        renderer,
+        &fb,
+        size,
+        output.current_transform(),
+        presented,
+    );
 }
 
 /// Reads the border colors of the frame `render_frame_result` (from
@@ -1208,5 +1215,11 @@ where
     // The strips are read right after, so the composite has to be done.
     let _ = sync.wait();
 
-    crate::cinema::read_border_strips(renderer, &fb, size, edge_depth_px)
+    crate::cinema::read_border_strips(
+        renderer,
+        &fb,
+        size,
+        output.current_transform(),
+        edge_depth_px,
+    )
 }

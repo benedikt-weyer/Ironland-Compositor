@@ -607,23 +607,7 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
     }
 
     fn capture_constraints(&mut self, source: &ImageCaptureSource) -> Option<BufferConstraints> {
-        use smithay::output::WeakOutput;
-        let weak_output = source.user_data().get::<WeakOutput>()?;
-        let output = weak_output.upgrade()?;
-        let mode = output.current_mode()?;
-
-        Some(BufferConstraints {
-            size: mode
-                .size
-                .to_logical(1)
-                .to_buffer(1, smithay::utils::Transform::Normal),
-            shm: vec![
-                smithay::reexports::wayland_server::protocol::wl_shm::Format::Argb8888,
-                smithay::reexports::wayland_server::protocol::wl_shm::Format::Xrgb8888,
-            ],
-            #[cfg(any(feature = "udev", feature = "winit", feature = "x11"))]
-            dma: None,
-        })
+        crate::screencopy::source_constraints(source)
     }
 
     fn new_session(&mut self, session: Session) {

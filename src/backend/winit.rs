@@ -726,6 +726,8 @@ pub fn run_winit() {
                             renderer,
                             &fb,
                             size,
+                            // The backend's own flip, not a turned picture.
+                            smithay::utils::Transform::Normal,
                             presented,
                         );
                     } else {

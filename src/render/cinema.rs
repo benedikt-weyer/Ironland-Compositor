@@ -44,7 +44,7 @@ use smithay::{
     },
     desktop::Space,
     output::Output,
-    utils::{Buffer as BufferCoord, Logical, Rectangle, Size},
+    utils::{Buffer as BufferCoord, Logical, Rectangle, Size, Transform},
 };
 
 use crate::{
@@ -214,13 +214,15 @@ fn strip_rects(size: Size<i32, BufferCoord>, depth_px: u32) -> [(i32, i32, i32, 
     ]
 }
 
-/// Reads the border strips of the frame bound as `framebuffer` (of `size`),
+/// Reads the border strips of the frame bound as `framebuffer` (of `size`,
+/// rendered for an output with `transform`, which is undone),
 /// `depth_px` deep (0: automatic, see [`strip_depth`]), back from the GPU.
 /// `None` if any read fails.
 pub fn read_border_strips<R>(
     renderer: &mut R,
     framebuffer: &R::Framebuffer<'_>,
     size: Size<i32, BufferCoord>,
+    transform: Transform,
     depth_px: u32,
 ) -> Option<BorderStrips>
 where
@@ -229,13 +231,13 @@ where
     if size.w < 8 || size.h < 8 {
         return None;
     }
+    let size = transform.transform_size(size);
     let [top, bottom, left, right] = strip_rects(size, depth_px);
     let mut read = |(x, y, w, h): (i32, i32, i32, i32)| {
-        read_rows(
-            renderer,
-            framebuffer,
-            Rectangle::new((x, y).into(), (w, h).into()),
-        )
+        let upright = Rectangle::new((x, y).into(), (w, h).into());
+        let rendered = transform.invert().transform_rect_in(upright, &size);
+        let pixels = read_rows(renderer, framebuffer, rendered)?;
+        Some(crate::screencopy::upright(&pixels, rendered.size, transform).into_owned())
     };
     Some(BorderStrips {
         width: size.w as usize,

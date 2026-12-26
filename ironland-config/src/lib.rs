@@ -118,6 +118,83 @@ pub struct OutputSettings {
     /// Defaults to auto-placement (stacked to the right of every other
     /// placed output), matching pre-existing behavior.
     pub position: Option<OutputPosition>,
+    /// How far the picture is turned, for a monitor that isn't mounted
+    /// upright. Pen and touch devices on the monitor follow it.
+    pub rotation: Rotation,
+}
+
+/// A clockwise rotation, written in degrees: 0, 90, 180 or 270.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub enum Rotation {
+    #[default]
+    None,
+    Quarter,
+    Half,
+    ThreeQuarters,
+}
+
+impl Rotation {
+    pub const ALL: [Rotation; 4] = [
+        Rotation::None,
+        Rotation::Quarter,
+        Rotation::Half,
+        Rotation::ThreeQuarters,
+    ];
+
+    pub fn degrees(self) -> u16 {
+        match self {
+            Rotation::None => 0,
+            Rotation::Quarter => 90,
+            Rotation::Half => 180,
+            Rotation::ThreeQuarters => 270,
+        }
+    }
+
+    /// Whether this swaps width and height.
+    pub fn is_sideways(self) -> bool {
+        matches!(self, Rotation::Quarter | Rotation::ThreeQuarters)
+    }
+}
+
+impl From<Rotation> for u16 {
+    fn from(rotation: Rotation) -> u16 {
+        rotation.degrees()
+    }
+}
+
+impl TryFrom<u16> for Rotation {
+    type Error = String;
+
+    fn try_from(degrees: u16) -> Result<Self, String> {
+        Rotation::ALL
+            .into_iter()
+            .find(|rotation| rotation.degrees() == degrees)
+            .ok_or_else(|| format!("rotation must be 0, 90, 180 or 270, got {degrees}"))
+    }
+}
+
+impl std::str::FromStr for Rotation {
+    type Err = String;
+
+    fn from_str(degrees: &str) -> Result<Self, String> {
+        degrees
+            .parse::<u16>()
+            .map_err(|_| format!("rotation must be 0, 90, 180 or 270, got {degrees}"))?
+            .try_into()
+    }
+}
+
+/// Settings of one pen or touch device, in `[input_devices."<name>"]`.
+#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq)]
+#[serde(default)]
+pub struct InputDeviceSettings {
+    /// Connector name of the monitor the device points at. Unset, or while
+    /// that monitor isn't connected, one is picked automatically.
+    pub output: Option<String>,
+    /// How far the device's input is turned, on top of its monitor's own
+    /// rotation (which it always follows).
+    pub rotation: Rotation,
 }
 
 /// Whether workspaces are independent per output ("split") or shared across
@@ -786,7 +863,7 @@ struct RawConfig {
     shortcuts: HashMap<String, Vec<String>>,
     gestures: HashMap<String, Vec<String>>,
     outputs: HashMap<String, OutputSettings>,
-    input_mapping: BTreeMap<String, String>,
+    input_devices: BTreeMap<String, InputDeviceSettings>,
     workspaces: WorkspaceSettings,
     window_animations: WindowAnimationSettings,
 }
@@ -855,11 +932,10 @@ pub struct Config {
     /// not present here use [`OutputSettings::default`] (auto-placed,
     /// extended, not primary).
     pub outputs: HashMap<String, OutputSettings>,
-    /// pen/touch device name (see [`tablets::hardware_name`]) -> connector
-    /// name of the monitor it points at. A device not listed here, or whose
-    /// monitor isn't connected, is matched to a monitor automatically.
+    /// pen/touch device name (see [`tablets::hardware_name`]) -> settings for
+    /// that device. Devices not listed here use the defaults.
     #[serde(default)]
-    pub input_mapping: BTreeMap<String, String>,
+    pub input_devices: BTreeMap<String, InputDeviceSettings>,
     /// Virtual desktop settings (see [`WorkspaceSettings`]).
     pub workspaces: WorkspaceSettings,
     /// Bouncy grow-in/reflow animation for auto-tiled windows (see
@@ -893,7 +969,7 @@ impl Default for Config {
             shortcuts: default_shortcuts(),
             gestures: default_gestures(),
             outputs: HashMap::new(),
-            input_mapping: BTreeMap::new(),
+            input_devices: BTreeMap::new(),
             workspaces: WorkspaceSettings::default(),
             window_animations: WindowAnimationSettings::default(),
         }
@@ -1275,7 +1351,7 @@ impl Config {
             shortcuts,
             gestures,
             outputs: raw.outputs,
-            input_mapping: raw.input_mapping,
+            input_devices: raw.input_devices,
             workspaces: raw.workspaces,
             window_animations: raw.window_animations,
         })
@@ -1285,6 +1361,11 @@ impl Config {
     /// (auto-placed, extended, not primary) if it isn't configured.
     pub fn output_settings(&self, name: &str) -> OutputSettings {
         self.outputs.get(name).cloned().unwrap_or_default()
+    }
+
+    /// Settings for the pen/touch device named `name`, or the defaults.
+    pub fn input_device_settings(&self, name: &str) -> InputDeviceSettings {
+        self.input_devices.get(name).cloned().unwrap_or_default()
     }
 
     /// Name of the output marked `primary = true`, if any. If more than one
@@ -1368,7 +1449,7 @@ mod tests {
             shortcuts,
             gestures: HashMap::new(),
             outputs: HashMap::new(),
-            input_mapping: BTreeMap::new(),
+            input_devices: BTreeMap::new(),
             workspaces: WorkspaceSettings::default(),
             window_animations: WindowAnimationSettings::default(),
         };
@@ -1450,6 +1531,21 @@ mod tests {
     fn output_refresh_rate_parses_in_millihertz() {
         let raw: RawConfig = toml::from_str("[outputs.DP-1]\nrefresh_rate = 144000\n").unwrap();
         assert_eq!(raw.outputs["DP-1"].refresh_rate, Some(144_000));
+    }
+
+    #[test]
+    fn rotations_parse_in_degrees_and_reject_the_rest() {
+        let parse = |degrees: &str| {
+            Config::from_toml(&format!(
+                "[outputs.DP-1]\nrotation = {degrees}\n[input_devices.Pen]\nrotation = {degrees}\n"
+            ))
+        };
+        for rotation in Rotation::ALL {
+            let config = parse(&rotation.degrees().to_string()).unwrap();
+            assert_eq!(config.output_settings("DP-1").rotation, rotation);
+            assert_eq!(config.input_device_settings("Pen").rotation, rotation);
+        }
+        assert!(parse("45").is_err());
     }
 
     #[test]

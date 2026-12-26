@@ -566,7 +566,11 @@ pub fn fixup_positions(space: &mut Space<WindowElement>, pointer_location: Point
         offset.x += size.w;
     }
 
-    // fixup windows
+    fixup_windows(space, pointer_location);
+}
+
+/// Brings windows that are no longer on any output back onto one.
+pub fn fixup_windows(space: &mut Space<WindowElement>, pointer_location: Point<f64, Logical>) {
     let mut orphaned_windows = Vec::new();
     let outputs = space
         .outputs()

@@ -79,6 +79,7 @@
 //!   the scanout plane's dmabuf in like any other element), then calls
 //!   [`fulfill`] on that.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::time::Duration;
@@ -90,7 +91,10 @@ use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::{Client, DisplayHandle};
 use smithay::utils::{Buffer as BufferCoord, Rectangle, Size, Transform};
-use smithay::wayland::image_copy_capture::{CaptureFailureReason, Frame, Session, SessionRef};
+use smithay::wayland::image_capture_source::ImageCaptureSource;
+use smithay::wayland::image_copy_capture::{
+    BufferConstraints, CaptureFailureReason, Frame, Session, SessionRef,
+};
 use smithay::wayland::shm::with_buffer_contents_mut;
 
 /// Marker in a capture source's user data: this session has already had its
@@ -205,28 +209,73 @@ fn resolve_exe_via_pidfd(pid: i32) -> Option<String> {
     (before_ino == after_ino).then(|| exe.to_string_lossy().into_owned())
 }
 
-/// The size (in buffer/physical pixels) `ext-image-copy-capture-v1` buffer
-/// constraints and captures use for `output` - its current mode's size,
-/// unaffected by logical scale.
+/// The size in pixels of `output`'s frames as rendered: its current mode's
+/// size, unaffected by logical scale and rotation.
 pub fn output_buffer_size(output: &Output) -> Option<Size<i32, BufferCoord>> {
     let mode = output.current_mode()?;
-    Some(
-        mode.size
-            .to_logical(1)
-            .to_buffer(1, smithay::utils::Transform::Normal),
-    )
+    Some(mode.size.to_logical(1).to_buffer(1, Transform::Normal))
+}
+
+/// The `ext-image-copy-capture-v1` constraints for captures of `source`.
+/// Captures are upright, so a turned output's size is turned too.
+pub fn source_constraints(source: &ImageCaptureSource) -> Option<BufferConstraints> {
+    use smithay::reexports::wayland_server::protocol::wl_shm::Format;
+
+    let output = source
+        .user_data()
+        .get::<smithay::output::WeakOutput>()?
+        .upgrade()?;
+    let size = output_buffer_size(&output)?;
+    Some(BufferConstraints {
+        size: output.current_transform().transform_size(size),
+        shm: vec![Format::Argb8888, Format::Xrgb8888],
+        #[cfg(any(feature = "udev", feature = "winit", feature = "x11"))]
+        dma: None,
+    })
+}
+
+/// Turns the tightly packed 4-byte pixels of a frame of `size`, rendered for
+/// an output with `transform`, upright.
+pub fn upright(
+    pixels: &[u8],
+    size: Size<i32, BufferCoord>,
+    transform: Transform,
+) -> Cow<'_, [u8]> {
+    if transform == Transform::Normal {
+        return Cow::Borrowed(pixels);
+    }
+    let (w, h) = (size.w as usize, size.h as usize);
+    let turned_w = transform.transform_size(size).w as usize;
+    let mut turned = vec![0; w * h * 4];
+    for (index, pixel) in pixels.chunks_exact(4).take(w * h).enumerate() {
+        let (x, y) = (index % w, index / w);
+        let (to_x, to_y) = match transform {
+            Transform::Normal => (x, y),
+            Transform::_90 => (h - 1 - y, x),
+            Transform::_180 => (w - 1 - x, h - 1 - y),
+            Transform::_270 => (y, w - 1 - x),
+            Transform::Flipped => (w - 1 - x, y),
+            Transform::Flipped90 => (y, x),
+            Transform::Flipped180 => (x, h - 1 - y),
+            Transform::Flipped270 => (h - 1 - y, w - 1 - x),
+        };
+        turned[(to_y * turned_w + to_x) * 4..][..4].copy_from_slice(pixel);
+    }
+    Cow::Owned(turned)
 }
 
 /// Completes every frame in `pending` using the pixels currently in
 /// `framebuffer`, which must already hold `size`'s worth of freshly
 /// rendered, readable content (a backend calls this immediately after its
 /// normal per-output render, while its renderer is still bound to that
-/// output). No-ops (skips the readback entirely) if `pending` is empty.
+/// output). `transform` is what the picture was turned by when rendered, and
+/// is undone. No-ops (skips the readback entirely) if `pending` is empty.
 pub fn fulfill<R>(
     pending: Vec<Frame>,
     renderer: &mut R,
     framebuffer: &R::Framebuffer<'_>,
     size: Size<i32, BufferCoord>,
+    transform: Transform,
     presented: Duration,
 ) where
     R: Renderer + ExportMem,
@@ -255,8 +304,10 @@ pub fn fulfill<R>(
         }
     };
 
+    let bytes = upright(bytes, size, transform);
+    let size = transform.transform_size(size);
     for frame in pending {
-        if write_shm_argb8888(&frame.buffer(), bytes, size.w as u32, size.h as u32) {
+        if write_shm_argb8888(&frame.buffer(), &bytes, size.w as u32, size.h as u32) {
             frame.success(Transform::Normal, None, presented);
         } else {
             frame.fail(CaptureFailureReason::BufferConstraints);
@@ -297,4 +348,27 @@ fn write_shm_argb8888(buffer: &WlBuffer, src: &[u8], width: u32, height: u32) ->
         true
     })
     .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame rendered for a turned output holds the picture turned the
+    /// other way; undoing it must match where Smithay says each pixel goes.
+    #[test]
+    fn turned_frames_are_put_upright() {
+        // 3x2 pixels, numbered row by row.
+        let pixels: Vec<u8> = (0..6).flat_map(|n| [n; 4]).collect();
+        let turned = |transform| -> Vec<u8> {
+            upright(&pixels, (3, 2).into(), transform)
+                .chunks(4)
+                .map(|pixel| pixel[0])
+                .collect()
+        };
+        assert_eq!(turned(Transform::Normal), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(turned(Transform::_90), [3, 0, 4, 1, 5, 2]);
+        assert_eq!(turned(Transform::_180), [5, 4, 3, 2, 1, 0]);
+        assert_eq!(turned(Transform::_270), [2, 5, 1, 4, 0, 3]);
+    }
 }

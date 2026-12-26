@@ -322,6 +322,15 @@ impl Backend for UdevData {
 
             for surface in backend.surfaces.values_mut() {
                 let name = surface.output.name();
+                let rotation = state.config.output_settings(&name).rotation;
+                if rotation != old_config.output_settings(&name).rotation {
+                    let transform = crate::keybindings::output_transform(rotation);
+                    surface
+                        .output
+                        .change_current_state(None, Some(transform), None, None);
+                    surface.drm_output.reset_buffers();
+                }
+
                 let old_rate = old_config.output_settings(&name).refresh_rate;
                 let requested_rate = state.config.output_settings(&name).refresh_rate;
                 if old_rate == requested_rate {

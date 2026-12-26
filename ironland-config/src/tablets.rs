@@ -1,5 +1,5 @@
-//! Naming and listing pen and touch devices, so one can be assigned to a
-//! monitor in `[input_mapping]`.
+//! Naming and listing pen and touch devices, for the per-device settings
+//! in `[input_devices]`.
 //!
 //! A pen display shows up as several input devices (pen, touch, buttons),
 //! each with its own suffix on the name. They share the HID name, which is
@@ -10,13 +10,13 @@ use std::{collections::BTreeMap, fs, path::Path};
 /// A connected device that points at absolute positions.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Tablet {
-    /// The key for `[input_mapping]`.
+    /// The key for `[input_devices]`.
     pub name: String,
     pub pen: bool,
     pub touch: bool,
 }
 
-/// The name `[input_mapping]` uses for an event device (`"event5"`): its HID
+/// The name `[input_devices]` uses for an event device (`"event5"`): its HID
 /// name, or its own name if it isn't a HID device.
 pub fn hardware_name(event: &str) -> Option<String> {
     hardware_name_in(Path::new("/sys/class/input"), event)
