@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "udev")]
+use smithay::reexports::wayland_server::Resource;
 
 /// The cursor while a pen, which drags it along, is in range.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,8 +31,73 @@ impl PenCursor {
     }
 }
 
+/// The mouse button a pen's own button (a `BTN_*` code) stands for in an app
+/// without pen support.
+fn mouse_button(pen_button: u32) -> Option<u32> {
+    const BTN_STYLUS: u32 = 0x14b;
+    const BTN_STYLUS2: u32 = 0x14c;
+    match pen_button {
+        BTN_STYLUS => Some(BTN_RIGHT),
+        BTN_STYLUS2 => Some(BTN_MIDDLE),
+        // A tablet's mouse tool.
+        BTN_LEFT | BTN_RIGHT | BTN_MIDDLE => Some(pen_button),
+        _ => None,
+    }
+}
+
 #[cfg(feature = "udev")]
 impl AnvilState<UdevData> {
+    /// Whether what is under the pen only understands a mouse: a client that
+    /// didn't bind the tablet protocol, or the compositor's own overlays.
+    fn pen_acts_as_mouse(&self, tool: &tablet::tool::TabletToolHandle<Self>) -> bool {
+        if self.permission_prompt.is_visible()
+            || self.permission_prompt.chooser_visible()
+            || self.overview.is_visible()
+            || self.vm_overview.is_visible()
+        {
+            return true;
+        }
+        match self.pointer.current_focus() {
+            // Header bars take the pen's events themselves.
+            Some(PointerFocusTarget::SSD(_)) => false,
+            Some(focus) => focus
+                .wl_surface()
+                .and_then(|surface| surface.client())
+                .is_none_or(|client| tool.client_tools(&client).next().is_none()),
+            None => true,
+        }
+    }
+
+    /// Presses or releases `button` for the pen if it has to act as a mouse
+    /// here. Returns whether it did; otherwise the tablet event is to be sent.
+    fn press_pen_mouse_button(
+        &mut self,
+        tool: &tablet::tool::TabletToolHandle<Self>,
+        button: Option<u32>,
+        pressed: bool,
+        time: InputTime,
+    ) -> bool {
+        if pressed {
+            if !self.pen_acts_as_mouse(tool) {
+                return false;
+            }
+            if let Some(button) = button
+                && !self.pen_mouse_buttons.contains(&button)
+            {
+                self.pen_mouse_buttons.push(button);
+                self.press_pointer_button(button, wl_pointer::ButtonState::Pressed, time);
+            }
+            return true;
+        }
+        // A release goes wherever its press went.
+        let Some(held) = self.pen_mouse_buttons.iter().position(|b| Some(*b) == button) else {
+            return false;
+        };
+        let button = self.pen_mouse_buttons.remove(held);
+        self.press_pointer_button(button, wl_pointer::ButtonState::Released, time);
+        true
+    }
+
     pub(super) fn on_tablet_tool_axis<B: InputBackend>(&mut self, evt: B::TabletToolAxisEvent) {
         let tablet_seat = self.seat.tablet_seat();
 
@@ -102,6 +169,11 @@ impl AnvilState<UdevData> {
             let tool = tablet_seat
                 .get_tool(&tool)
                 .unwrap_or_else(|| tablet_seat.add_wp_tool(self, dh, &tool));
+
+            // Normally released by now, but not if the screen was locked.
+            for button in std::mem::take(&mut self.pen_mouse_buttons) {
+                self.press_pointer_button(button, wl_pointer::ButtonState::Released, evt.time());
+            }
 
             let cursor_location = pointer.current_location();
             let new_cursor_location = match evt.state() {
@@ -184,6 +256,11 @@ impl AnvilState<UdevData> {
         let tool = self.seat.tablet_seat().get_tool(&evt.tool());
 
         if let Some(tool) = tool {
+            let pressed = evt.tip_state() == TabletToolTipState::Down;
+            if self.press_pen_mouse_button(&tool, Some(BTN_LEFT), pressed, evt.time()) {
+                return;
+            }
+
             let serial = SCOUNTER.next_serial();
 
             match evt.tip_state() {
@@ -218,6 +295,11 @@ impl AnvilState<UdevData> {
         let tool = self.seat.tablet_seat().get_tool(&evt.tool());
 
         if let Some(tool) = tool {
+            let pressed = evt.button_state() == input::ButtonState::Pressed;
+            if self.press_pen_mouse_button(&tool, mouse_button(evt.button()), pressed, evt.time()) {
+                return;
+            }
+
             tool.button(
                 self,
                 &tablet::tool::ButtonEvent {

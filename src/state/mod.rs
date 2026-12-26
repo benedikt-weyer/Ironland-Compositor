@@ -264,6 +264,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     // input-related fields
     /// Set while a pen is in range (see [`PenCursor`](crate::input_handler::PenCursor)).
     pub(crate) pen_cursor: Option<crate::input_handler::PenCursor>,
+    /// Mouse buttons a pen currently holds down in an app without pen support.
+    pub(crate) pen_mouse_buttons: Vec<u32>,
     pub suppressed_keys: Vec<Keysym>,
     /// Which shortcut name (see `crate::shortcuts`) each currently-held,
     /// suppressed keysym triggered on press, so its release can fire that
@@ -750,6 +752,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             capture_socket_name,
             dnd_icon: None,
             pen_cursor: None,
+            pen_mouse_buttons: Vec::new(),
             suppressed_keys: Vec::new(),
             held_shortcut_keys: HashMap::new(),
             cursor_status: CursorImageStatus::default_named(),

@@ -2,15 +2,23 @@ use super::*;
 
 impl<BackendData: Backend> AnvilState<BackendData> {
     pub(super) fn on_pointer_button<B: InputBackend>(&mut self, evt: B::PointerButtonEvent) {
-        let serial = SCOUNTER.next_serial();
-        let button = evt.button_code();
+        self.press_pointer_button(evt.button_code(), evt.state().into(), evt.time());
+    }
 
-        let state = wl_pointer::ButtonState::from(evt.state());
+    /// Presses or releases a mouse button (a `BTN_*` code) at the pointer.
+    pub(super) fn press_pointer_button(
+        &mut self,
+        button: u32,
+        state: wl_pointer::ButtonState,
+        time: InputTime,
+    ) {
+        let serial = SCOUNTER.next_serial();
+        let left = button == BTN_LEFT;
 
         if self.lock.is_locked() {
             // The only clickable thing on the lock screen is the password
             // field's eye icon, which toggles showing the password.
-            if wl_pointer::ButtonState::Pressed == state && evt.button() == Some(MouseButton::Left) {
+            if wl_pointer::ButtonState::Pressed == state && left {
                 let location = self.pointer.current_location();
                 if let Some(output) = self.space.output_under(location).next().cloned()
                     && let Some(geo) = self.space.output_geometry(&output)
@@ -29,7 +37,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (not press) matches how a normal button widget behaves - a press
         // that drags off the button before releasing doesn't activate it.
         if self.permission_prompt.is_visible() {
-            if wl_pointer::ButtonState::Released == state && evt.button() == Some(MouseButton::Left) {
+            if wl_pointer::ButtonState::Released == state && left {
                 let location = self.pointer.current_location();
                 let hit = self.space.output_under(location).next().and_then(|output| {
                     let output_geo = self.space.output_geometry(output).unwrap();
@@ -46,7 +54,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // Same grab for the monitor chooser: a left-click release on one of
         // its rows picks that monitor (or cancels).
         if self.permission_prompt.chooser_visible() {
-            if wl_pointer::ButtonState::Released == state && evt.button() == Some(MouseButton::Left) {
+            if wl_pointer::ButtonState::Released == state && left {
                 let location = self.pointer.current_location();
                 let hit = self.space.output_under(location).next().and_then(|output| {
                     let output_geo = self.space.output_geometry(output).unwrap();
@@ -64,7 +72,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.overview.is_visible() {
             self.overview_button(
                 wl_pointer::ButtonState::Pressed == state,
-                evt.button() == Some(MouseButton::Left),
+                left,
             );
             return;
         }
@@ -73,7 +81,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (or a selection, or - outside the panel - closes it).
         if self.vm_overview.is_visible() {
             if wl_pointer::ButtonState::Released == state
-                && evt.button() == Some(MouseButton::Left)
+                && left
             {
                 self.vm_overview_click();
             }
@@ -87,7 +95,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 .map(|keyboard| keyboard.modifier_state().logo)
                 .unwrap_or(false);
             if super_held
-                && evt.button() == Some(MouseButton::Left)
+                && left
                 && !self.pointer.is_grabbed()
                 && self.start_super_move_grab(serial, button)
             {
@@ -109,7 +117,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 button,
                 state: state.try_into().unwrap(),
                 serial,
-                time: evt.time(),
+                time,
             },
         );
         pointer.frame(self);

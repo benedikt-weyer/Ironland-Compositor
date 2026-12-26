@@ -14,7 +14,7 @@ use smithay::{backend::renderer::DebugFlags, input::tablet};
 use smithay::{
     backend::input::{
         self, Axis, AxisSource, Device, DeviceCapability, Event, InputBackend, InputEvent,
-        InputTime, KeyState, KeyboardKeyEvent, MouseButton, PointerAxisEvent, PointerButtonEvent,
+        InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
         TouchEvent,
     },
     desktop::{WindowSurfaceType, layer_map_for_output},
@@ -69,6 +69,13 @@ use smithay::{
         seat::WaylandFocus,
     },
 };
+
+// Mouse button codes of linux/input-event-codes.h.
+const BTN_LEFT: u32 = 0x110;
+#[cfg(feature = "udev")]
+const BTN_RIGHT: u32 = 0x111;
+#[cfg(feature = "udev")]
+const BTN_MIDDLE: u32 = 0x112;
 
 mod actions;
 mod gestures;
