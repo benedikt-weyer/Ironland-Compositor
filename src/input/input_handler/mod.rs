@@ -82,6 +82,7 @@ mod windowed;
 
 pub(crate) use actions::*;
 pub(crate) use gestures::{GestureTracker, compile_gesture_bindings};
+pub(crate) use tablet_tool::PenCursor;
 pub(crate) use touch::AbsoluteDevice;
 
 impl<BackendData: Backend> AnvilState<BackendData> {

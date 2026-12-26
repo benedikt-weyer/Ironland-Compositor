@@ -66,6 +66,7 @@ pub enum Field {
     BorderAngle,
     CursorTheme,
     CursorSize,
+    CursorReturnAfterPen,
 }
 
 /// One entry of a [`Kind::Choice`]: the value stored in the config and the
@@ -229,6 +230,7 @@ impl Field {
             BorderAngle => "Gradient angle",
             CursorTheme => "Cursor theme",
             CursorSize => "Cursor size",
+            CursorReturnAfterPen => "Return cursor after using the pen",
         }
     }
 
@@ -273,7 +275,7 @@ impl Field {
             TopBar | LockOnLidClose | WorkspaceDynamic | WorkspaceOverlay | KeepDisconnected
             | FollowsMouse | MouseFollowsFocus | KeyTrackerEnabled | StartShell
             | RestoreEnabled | RestoreVms | VmKvm | DarkMode | BlurEnabled | CornersEnabled
-            | BorderEnabled => Kind::Toggle,
+            | BorderEnabled | CursorReturnAfterPen => Kind::Toggle,
             CapsLock => Kind::Choice(CAPS_LOCK),
             WorkspaceMode => Kind::Choice(WORKSPACE_MODES),
             TransitionAxis => Kind::Choice(TRANSITION_AXES),
@@ -375,6 +377,7 @@ impl Field {
             BorderAngle => Value::Float(f64::from(cfg.border.angle)),
             CursorTheme => optional(&cfg.cursor.theme),
             CursorSize => Value::Number(cfg.cursor.size.map(u64::from)),
+            CursorReturnAfterPen => Value::Bool(cfg.cursor.return_after_pen),
         }
     }
 
@@ -466,6 +469,7 @@ impl Field {
             (BorderAngle, Value::Float(v)) => cfg.border.angle = v as f32,
             (CursorTheme, Value::Text(v)) => cfg.cursor.theme = non_blank(v),
             (CursorSize, Value::Number(n)) => cfg.cursor.size = n.map(clamp_u32),
+            (CursorReturnAfterPen, Value::Bool(v)) => cfg.cursor.return_after_pen = v,
             _ => {}
         }
     }
@@ -597,6 +601,7 @@ mod tests {
         Field::BorderAngle,
         Field::CursorTheme,
         Field::CursorSize,
+        Field::CursorReturnAfterPen,
     ];
 
     /// A value that differs from the default for any field, so `set` can be

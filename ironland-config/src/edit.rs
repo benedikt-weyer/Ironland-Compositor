@@ -217,6 +217,7 @@ pub fn write_full(doc: &mut DocumentMut, full: &FullConfig) {
     border["angle"] = value(f64::from(cfg.border.angle));
 
     let cursor = ensure_table(doc, "cursor");
+    cursor["return_after_pen"] = value(cfg.cursor.return_after_pen);
     set_optional_str(cursor, "theme", cfg.cursor.theme.as_deref());
     match cfg.cursor.size {
         Some(size) if size > 0 => cursor["size"] = value(i64::from(size)),
@@ -408,6 +409,7 @@ mod tests {
         cfg.border.angle = 90.0;
         cfg.cursor.theme = Some("Adwaita".into());
         cfg.cursor.size = Some(32);
+        cfg.cursor.return_after_pen = true;
         cfg.focus.follows_mouse = true;
         cfg.focus.mouse_follows_focus = true;
         cfg.lock.lock_on_lid_close = false;

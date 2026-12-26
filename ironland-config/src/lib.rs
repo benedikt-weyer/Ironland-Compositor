@@ -264,7 +264,7 @@ impl Default for WorkspaceSettings {
     }
 }
 
-/// Mouse cursor theme settings: `None` means "fall back to the
+/// Mouse cursor settings. For the theme, `None` means "fall back to the
 /// `XCURSOR_THEME`/`XCURSOR_SIZE` environment variable, or the compositor's
 /// own built-in default if that isn't set either".
 #[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq)]
@@ -272,6 +272,9 @@ impl Default for WorkspaceSettings {
 pub struct CursorSettings {
     pub theme: Option<String>,
     pub size: Option<u32>,
+    /// Whether the cursor goes back to where it was before a pen was used,
+    /// once the pen leaves the tablet's range.
+    pub return_after_pen: bool,
 }
 
 /// Bouncy grow-in/reflow animation for windows entering or leaving the

@@ -59,6 +59,9 @@ pub enum SettingKey {
     CursorTheme,
     #[value(name = "cursor.size")]
     CursorSize,
+    /// Put the cursor back where it was once the pen is lifted away.
+    #[value(name = "cursor.return_after_pen")]
+    CursorReturnAfterPen,
     #[value(name = "focus.follows_mouse")]
     FocusFollowsMouse,
     #[value(name = "focus.mouse_follows_focus")]
@@ -157,6 +160,7 @@ impl SettingKey {
             BorderAngle,
             CursorTheme,
             CursorSize,
+            CursorReturnAfterPen,
             FocusFollowsMouse,
             FocusMouseFollowsFocus,
             PerformanceFpsOverlay,
@@ -220,6 +224,7 @@ impl SettingKey {
             BorderAngle => "border.angle",
             CursorTheme => "cursor.theme",
             CursorSize => "cursor.size",
+            CursorReturnAfterPen => "cursor.return_after_pen",
             FocusFollowsMouse => "focus.follows_mouse",
             FocusMouseFollowsFocus => "focus.mouse_follows_focus",
             PerformanceFpsOverlay => "performance.fps_overlay",
@@ -288,6 +293,7 @@ pub fn get(full: &FullConfig, key: SettingKey) -> String {
         BorderAngle => cfg.border.angle.to_string(),
         CursorTheme => cfg.cursor.theme.clone().unwrap_or_default(),
         CursorSize => cfg.cursor.size.map(|s| s.to_string()).unwrap_or_default(),
+        CursorReturnAfterPen => cfg.cursor.return_after_pen.to_string(),
         FocusFollowsMouse => cfg.focus.follows_mouse.to_string(),
         FocusMouseFollowsFocus => cfg.focus.mouse_follows_focus.to_string(),
         PerformanceFpsOverlay => cfg.performance.fps_overlay.to_string(),
@@ -407,6 +413,7 @@ fn table_and_leaf(key: SettingKey) -> (&'static [&'static str], &'static str) {
         BorderAngle => (&["border"], "angle"),
         CursorTheme => (&["cursor"], "theme"),
         CursorSize => (&["cursor"], "size"),
+        CursorReturnAfterPen => (&["cursor"], "return_after_pen"),
         FocusFollowsMouse => (&["focus"], "follows_mouse"),
         FocusMouseFollowsFocus => (&["focus"], "mouse_follows_focus"),
         PerformanceFpsOverlay => (&["performance"], "fps_overlay"),
@@ -504,6 +511,7 @@ pub fn set(doc: &mut DocumentMut, key: SettingKey, raw: &str) -> Result<()> {
         | BlurEnabled
         | CornersEnabled
         | BorderEnabled
+        | CursorReturnAfterPen
         | FocusFollowsMouse
         | FocusMouseFollowsFocus
         | PerformanceFpsOverlay

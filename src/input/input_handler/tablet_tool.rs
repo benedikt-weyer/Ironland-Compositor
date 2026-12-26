@@ -1,5 +1,34 @@
 use super::*;
 
+/// The cursor while a pen, which drags it along, is in range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PenCursor {
+    /// Where it was before.
+    origin: Point<f64, Logical>,
+    /// Where the pen last put it.
+    pen: Point<f64, Logical>,
+}
+
+impl PenCursor {
+    /// Where the cursor, now at `current`, goes once the pen is gone: back if
+    /// `return_after_pen`, else where the pen left it at `pen`. It stays put
+    /// if something else (the mouse) moved it since the pen last did.
+    fn leave(
+        self,
+        current: Point<f64, Logical>,
+        pen: Point<f64, Logical>,
+        return_after_pen: bool,
+    ) -> Point<f64, Logical> {
+        if current != self.pen {
+            current
+        } else if return_after_pen {
+            self.origin
+        } else {
+            pen
+        }
+    }
+}
+
 #[cfg(feature = "udev")]
 impl AnvilState<UdevData> {
     pub(super) fn on_tablet_tool_axis<B: InputBackend>(&mut self, evt: B::TabletToolAxisEvent) {
@@ -11,6 +40,9 @@ impl AnvilState<UdevData> {
             let tool = tablet_seat.get_tool(&evt.tool());
             let time = InputTime::now();
 
+            if let Some(cursor) = &mut self.pen_cursor {
+                cursor.pen = pointer_location;
+            }
             pointer.motion(
                 self,
                 under.clone(),
@@ -71,11 +103,30 @@ impl AnvilState<UdevData> {
                 .get_tool(&tool)
                 .unwrap_or_else(|| tablet_seat.add_wp_tool(self, dh, &tool));
 
+            let cursor_location = pointer.current_location();
+            let new_cursor_location = match evt.state() {
+                ProximityState::In => {
+                    self.pen_cursor = Some(PenCursor {
+                        origin: cursor_location,
+                        pen: pointer_location,
+                    });
+                    pointer_location
+                }
+                ProximityState::Out => {
+                    let return_after_pen = self.config.cursor.return_after_pen;
+                    self.pen_cursor.take().map_or(pointer_location, |cursor| {
+                        // The monitors may have changed in the meantime.
+                        self.clamp_coords(cursor.leave(cursor_location, pointer_location, return_after_pen))
+                    })
+                }
+            };
+
+            let cursor_under = self.surface_under(new_cursor_location);
             pointer.motion(
                 self,
-                under.clone(),
+                cursor_under,
                 &MotionEvent {
-                    location: pointer_location,
+                    location: new_cursor_location,
                     serial: SCOUNTER.next_serial(),
                     time: evt.time(),
                 },
@@ -179,5 +230,24 @@ impl AnvilState<UdevData> {
 
             tool.frame(self, evt.time());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PenCursor;
+
+    #[test]
+    fn cursor_returns_unless_the_mouse_moved_it_after_the_pen() {
+        let cursor = PenCursor {
+            origin: (100.0, 200.0).into(),
+            pen: (3000.0, 500.0).into(),
+        };
+        let left_at = (3001.0, 500.0).into();
+        assert_eq!(cursor.leave(cursor.pen, left_at, true), cursor.origin);
+        assert_eq!(cursor.leave(cursor.pen, left_at, false), left_at);
+        let mouse = (50.0, 60.0).into();
+        assert_eq!(cursor.leave(mouse, left_at, true), mouse);
+        assert_eq!(cursor.leave(mouse, left_at, false), mouse);
     }
 }

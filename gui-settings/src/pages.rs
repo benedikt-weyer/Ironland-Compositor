@@ -214,7 +214,7 @@ const APPEARANCE: &[Section] = &[
     },
     Section {
         title: "Cursor",
-        fields: &[Field::CursorTheme, Field::CursorSize],
+        fields: &[Field::CursorTheme, Field::CursorSize, Field::CursorReturnAfterPen],
         hint: "Name of an installed Xcursor theme (found under an icons directory's cursors/ subfolder), and the nominal cursor size in pixels. Leaving either empty falls back to the XCURSOR_THEME/XCURSOR_SIZE environment variables, or the compositor's built-in cursor. Changes apply live without reopening windows.",
     },
 ];

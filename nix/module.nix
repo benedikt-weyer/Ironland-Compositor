@@ -107,7 +107,9 @@ in
       mouse cursor theme is under `cursor`: `theme` (an installed Xcursor
       theme name) and `size` (in pixels); leaving either unset falls back to
       the `XCURSOR_THEME`/`XCURSOR_SIZE` environment variables, or the
-      compositor's own built-in cursor if those aren't set either. And
+      compositor's own built-in cursor if those aren't set either.
+      `return_after_pen` there (default false) puts the cursor back where it
+      was before a pen was used, once the pen leaves the tablet's range. And
       virtual desktops under `workspaces`: `mode` is `"per_monitor"`
       (default, each output has its own set) or `"combined"` (every output
       switches together); `count` is the starting number of workspaces

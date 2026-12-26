@@ -262,6 +262,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub dnd_icon: Option<DndIcon>,
 
     // input-related fields
+    /// Set while a pen is in range (see [`PenCursor`](crate::input_handler::PenCursor)).
+    pub(crate) pen_cursor: Option<crate::input_handler::PenCursor>,
     pub suppressed_keys: Vec<Keysym>,
     /// Which shortcut name (see `crate::shortcuts`) each currently-held,
     /// suppressed keysym triggered on press, so its release can fire that
@@ -747,6 +749,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             clipboard_history,
             capture_socket_name,
             dnd_icon: None,
+            pen_cursor: None,
             suppressed_keys: Vec::new(),
             held_shortcut_keys: HashMap::new(),
             cursor_status: CursorImageStatus::default_named(),
