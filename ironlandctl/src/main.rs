@@ -340,6 +340,21 @@ fn outputs_command(explicit: &Option<PathBuf>, command: &OutputsCommand) -> Resu
             println!("Updated monitor {name} (saved to {})", path.display());
             Ok(())
         }
+        OutputsCommand::Arrange { positions } => {
+            let path = paths::write_path(explicit)?;
+            let mut doc = paths::load_doc(&path)?;
+            outputs::arrange(&mut doc, positions);
+            paths::write_atomic(&path, &doc.to_string())?;
+            println!("Arranged {} monitor(s) (saved to {})", positions.len(), path.display());
+            Ok(())
+        }
+        OutputsCommand::Reset => {
+            match ironland_config::edit::save_reset_outputs().map_err(anyhow::Error::msg)? {
+                Some(path) => println!("Reset every monitor to automatic (saved to {})", path.display()),
+                None => println!("No config file; every monitor is automatic already."),
+            }
+            Ok(())
+        }
         OutputsCommand::Remove { name } => {
             let path = paths::write_path(explicit)?;
             let mut doc = paths::load_doc(&path)?;

@@ -75,6 +75,7 @@ fn action_label(action: &str) -> &str {
         "scale_down" => "Decrease output scale",
         "toggle_preview" => "Toggle window preview",
         "rotate_output" => "Rotate output",
+        "reset_outputs" => "Reset all monitors to automatic",
         "toggle_tint" => "Toggle debug tint",
         "toggle_decorations" => "Toggle window decorations",
         "lock_screen" => "Lock screen",

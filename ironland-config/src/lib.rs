@@ -85,8 +85,9 @@ pub struct KeyboardSettings {
     pub caps_lock: CapsLockRemap,
 }
 
-/// Where to place an output relative to another, already-placed one, or at
-/// an explicit logical position. Kept separate from [`OutputSettings::mirror_of`]:
+/// Where to place an output relative to another one, or at an explicit
+/// logical position. The compositor closes gaps between monitors and shifts
+/// the whole layout so nothing ends up at negative coordinates. Kept separate from [`OutputSettings::mirror_of`]:
 /// mirroring takes priority over `position` when both are set for the same
 /// output.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -1073,6 +1074,8 @@ pub fn default_shortcuts() -> HashMap<String, Vec<String>> {
         ("scale_down", vec!["super+shift+m"]),
         ("toggle_preview", vec!["super+shift+w"]),
         ("rotate_output", vec!["super+shift+r"]),
+        // Emergency exit from a broken monitor setup; works while locked too.
+        ("reset_outputs", vec!["alt+f8"]),
         ("toggle_tint", vec!["super+shift+t"]),
         ("toggle_decorations", vec!["super+shift+d"]),
         // Locks the screen until the user re-enters their password (PAM).
@@ -1219,6 +1222,7 @@ pub fn known_actions() -> Vec<&'static str> {
         "scale_down",
         "toggle_preview",
         "rotate_output",
+        "reset_outputs",
         "toggle_tint",
         "toggle_decorations",
         "lock_screen",
@@ -1238,6 +1242,9 @@ pub fn is_shortcut_action(action: &str) -> bool {
     action.starts_with("shortcut:")
 }
 
+/// The system-wide config file, read when the user has none of their own.
+pub const SYSTEM_CONFIG_PATH: &str = "/etc/ironland-compositor/config.toml";
+
 /// The paths the compositor (and `ironlandctl`) check for a config file, in
 /// priority order: an explicit test override, the user's own config, then
 /// the system-wide file a NixOS module may have written.
@@ -1252,7 +1259,7 @@ pub fn config_search_path() -> Vec<PathBuf> {
         paths.push(user_path);
     }
 
-    paths.push(PathBuf::from("/etc/ironland-compositor/config.toml"));
+    paths.push(PathBuf::from(SYSTEM_CONFIG_PATH));
 
     paths
 }
@@ -1361,6 +1368,17 @@ impl Config {
     /// (auto-placed, extended, not primary) if it isn't configured.
     pub fn output_settings(&self, name: &str) -> OutputSettings {
         self.outputs.get(name).cloned().unwrap_or_default()
+    }
+
+    /// Puts every monitor back to automatic placement, refresh rate and
+    /// rotation. Which one is primary is kept.
+    pub fn reset_outputs(&mut self) {
+        for settings in self.outputs.values_mut() {
+            *settings = OutputSettings {
+                primary: settings.primary,
+                ..Default::default()
+            };
+        }
     }
 
     /// Settings for the pen/touch device named `name`, or the defaults.

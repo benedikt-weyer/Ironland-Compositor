@@ -557,8 +557,7 @@ impl AnvilState<UdevData> {
             }
         }
 
-        // fixup window coordinates
-        crate::shell::fixup_positions(&mut self.space, self.pointer.current_location());
+        self.relayout_outputs();
         crate::ext_workspace::ext_workspace_sync(self);
         crate::foreign_toplevel::sync(self);
         crate::workspace_windows::sync(self);
@@ -600,6 +599,6 @@ impl AnvilState<UdevData> {
             debug!("Dropping device");
         }
 
-        crate::shell::fixup_positions(&mut self.space, self.pointer.current_location());
+        self.relayout_outputs();
     }
 }

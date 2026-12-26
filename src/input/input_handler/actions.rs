@@ -16,6 +16,8 @@ pub(crate) enum KeyAction {
     ScaleDown,
     TogglePreview,
     RotateOutput,
+    /// Put every monitor back to its automatic settings
+    ResetOutputs,
     ToggleTint,
     ToggleDecorations,
     /// Float or re-tile the focused window
@@ -196,6 +198,7 @@ pub(super) fn action_for_name(
         "scale_down" => KeyAction::ScaleDown,
         "toggle_preview" => KeyAction::TogglePreview,
         "rotate_output" => KeyAction::RotateOutput,
+        "reset_outputs" => KeyAction::ResetOutputs,
         "toggle_tint" => KeyAction::ToggleTint,
         "toggle_decorations" => KeyAction::ToggleDecorations,
         _ => {

@@ -347,6 +347,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                                     (keysym.raw() - xkb::KEY_XF86Switch_VT_1 + 1) as i32,
                                 ));
                             }
+                            // An unusable monitor setup can hide the lock
+                            // screen itself.
+                            if let Some(action @ KeyAction::ResetOutputs) =
+                                process_keyboard_shortcut(&data.keybindings, &[], *modifiers, keysym)
+                            {
+                                return FilterResult::Intercept(action);
+                            }
                             match keysym {
                                 Keysym::Return | Keysym::KP_Enter => data.lock.submit(),
                                 Keysym::BackSpace => data.lock.backspace(),

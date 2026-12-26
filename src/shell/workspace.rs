@@ -145,6 +145,29 @@ pub fn init_output(config: &Config, space: &Space<WindowElement>, output: &Outpu
 /// so its floating windows can follow it if it comes back somewhere else.
 struct ParkedAt(RefCell<Point<i32, Logical>>);
 
+/// Moves `output`'s windows by `delta`, after the output itself moved that
+/// far: the visible ones, and where hidden floating ones will reappear.
+pub(crate) fn shift_windows<B: Backend>(
+    state: &mut AnvilState<B>,
+    output: &Output,
+    delta: Point<i32, Logical>,
+) {
+    let visible: Vec<(WindowElement, Point<i32, Logical>)> = state
+        .space
+        .elements()
+        .filter(|window| window_home(window).is_some_and(|(home, _)| home == *output))
+        .filter_map(|window| Some((window.clone(), state.space.element_location(window)?)))
+        .collect();
+    for (window, location) in visible {
+        state.space.relocate_element(&window, location + delta);
+    }
+    for window in WorkspaceState::get(output).floating.borrow().iter().flatten() {
+        if let Some(position) = WindowHome::get(window).floating_pos.borrow_mut().as_mut() {
+            *position += delta;
+        }
+    }
+}
+
 /// Keeps `output`'s workspaces and windows alive after its monitor is
 /// unplugged (`workspaces.keep_disconnected`): its active workspace's windows
 /// are hidden exactly as if the user had switched away (floating positions

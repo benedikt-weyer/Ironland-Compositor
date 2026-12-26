@@ -94,15 +94,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
         if self.config.outputs != old_config.outputs {
             BackendData::apply_output_config(self, &old_config);
-            self.apply_output_positions();
-            let turned = self.space.outputs().any(|output| {
-                let name = output.name();
-                self.config.output_settings(&name).rotation
-                    != old_config.output_settings(&name).rotation
-            });
-            if turned {
-                self.fit_to_turned_outputs();
-            }
+            self.relayout_outputs();
         }
         if self.config.cursor != old_config.cursor {
             BackendData::apply_cursor_config(self);
@@ -110,9 +102,12 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::ext_workspace::ext_workspace_sync(self);
     }
 
-    /// Refits everything that depends on the outputs' shape after one was
-    /// turned: panels, windows and running screen captures.
-    pub(crate) fn fit_to_turned_outputs(&mut self) {
+    /// Places every output where the config wants it and refits everything
+    /// that depends on their position and shape: panels, windows and running
+    /// screen captures. Call it after an output was connected, disconnected,
+    /// turned or scaled, or its settings changed.
+    pub(crate) fn relayout_outputs(&mut self) {
+        self.apply_output_positions();
         for output in self.space.outputs() {
             smithay::desktop::layer_map_for_output(output).arrange();
         }
@@ -125,77 +120,87 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
     }
 
-    pub(crate) fn apply_output_positions(&mut self) {
-        let mut pending: Vec<Output> = self.space.outputs().cloned().collect();
-        let connected_names: Vec<String> = pending.iter().map(Output::name).collect();
-        let mut placed: Vec<(String, Rectangle<i32, Logical>)> = Vec::new();
+    fn apply_output_positions(&mut self) {
+        let outputs: Vec<(Output, Rectangle<i32, Logical>)> = self
+            .space
+            .outputs()
+            .map(|output| (output.clone(), self.space.output_geometry(output).unwrap_or_default()))
+            .collect();
+        let sizes: Vec<(String, Size<i32, Logical>)> = outputs
+            .iter()
+            .map(|(output, geometry)| (output.name(), geometry.size))
+            .collect();
+        let layout =
+            crate::keybindings::resolve_output_layout(&sizes, |name| self.config.output_settings(name));
 
-        while !pending.is_empty() {
-            let ready = pending.iter().position(|output| {
-                let settings = self.config.output_settings(&output.name());
-                let reference =
-                    settings
-                        .mirror_of
-                        .as_ref()
-                        .or(match settings.position.as_ref() {
-                            Some(crate::config::OutputPosition::RightOf { right_of }) => {
-                                Some(right_of)
-                            }
-                            Some(crate::config::OutputPosition::LeftOf { left_of }) => {
-                                Some(left_of)
-                            }
-                            Some(crate::config::OutputPosition::Above { above }) => Some(above),
-                            Some(crate::config::OutputPosition::Below { below }) => Some(below),
-                            _ => None,
-                        });
-                reference.is_none_or(|name| {
-                    !connected_names.contains(name) || placed.iter().any(|(n, _)| n == name)
-                })
-            });
-
-            // A cycle in relative placement cannot be satisfied. Resolve one
-            // member with the normal fallback, then the remainder can follow.
-            let output = pending.remove(ready.unwrap_or(0));
-            let geometry = self.space.output_geometry(&output).unwrap_or_default();
-            let position = crate::keybindings::resolve_output_position(
-                &self.config.output_settings(&output.name()),
-                &output.name(),
-                geometry.size,
-                &placed,
-            );
-            self.space.map_output(&output, position);
-            placed.push((output.name(), Rectangle::new(position, geometry.size)));
-        }
-
-        if let Some(primary) = self.config.primary_output_name() {
-            let outputs: Vec<(Output, Point<i32, Logical>)> = self
-                .space
-                .outputs()
-                .map(|output| {
-                    (
-                        output.clone(),
-                        self.space.output_geometry(output).unwrap().loc,
-                    )
-                })
-                .collect();
-            if outputs.iter().any(|(output, _)| output.name() == primary) {
-                for (output, _) in &outputs {
-                    self.space.unmap_output(output);
-                }
-                for (output, location) in outputs
-                    .iter()
-                    .filter(|(output, _)| output.name() == primary)
-                {
-                    self.space.map_output(output, *location);
-                }
-                for (output, location) in outputs
-                    .iter()
-                    .filter(|(output, _)| output.name() != primary)
-                {
-                    self.space.map_output(output, *location);
+        let pointer_location = self.pointer.current_location();
+        let pointer_output = self.space.output_under(pointer_location).next().cloned();
+        for (output, old) in &outputs {
+            let Some((_, new)) = layout.iter().find(|(name, _)| *name == output.name()) else {
+                continue;
+            };
+            self.space.map_output(output, new.loc);
+            // The space's location is internal; this is the one clients see.
+            if output.current_location() != new.loc {
+                output.change_current_state(None, None, None, Some(new.loc));
+            }
+            let delta = new.loc - old.loc;
+            if delta != Point::default() {
+                crate::shell::workspace::shift_windows(self, output, delta);
+                if pointer_output.as_ref() == Some(output) {
+                    self.pointer.set_location(pointer_location + delta.to_f64());
                 }
             }
         }
+
+        // The primary output goes first in the space's order.
+        if let Some(primary) = self.config.primary_output_name()
+            && let Some(first) = outputs.iter().position(|(output, _)| output.name() == primary)
+            && first != 0
+        {
+            let mut ordered: Vec<(Output, Point<i32, Logical>)> = outputs
+                .iter()
+                .map(|(output, _)| (output.clone(), self.space.output_geometry(output).unwrap().loc))
+                .collect();
+            ordered[..=first].rotate_right(1);
+            for (output, _) in &ordered {
+                self.space.unmap_output(output);
+            }
+            for (output, location) in &ordered {
+                self.space.map_output(output, *location);
+            }
+        }
         self.space.refresh();
+    }
+}
+
+#[cfg(feature = "udev")]
+impl AnvilState<crate::udev::UdevData> {
+    /// Puts every monitor back to automatic placement, refresh rate, rotation
+    /// and scale, in the config file too: the way out when a setting left the
+    /// screens unusable.
+    pub(crate) fn reset_outputs(&mut self) {
+        match ironland_config::edit::save_reset_outputs() {
+            Ok(path) => info!(?path, "Reset every monitor to automatic"),
+            Err(err) => warn!(%err, "Reset every monitor, but couldn't save it"),
+        }
+        let mut config = self.config.clone();
+        config.reset_outputs();
+        self.apply_config(config);
+
+        // Undo the live-only changes of the scale and rotate shortcuts.
+        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
+        for output in &outputs {
+            output.change_current_state(
+                None,
+                Some(smithay::utils::Transform::Normal),
+                Some(smithay::output::Scale::Integer(1)),
+                None,
+            );
+        }
+        self.relayout_outputs();
+        for output in &outputs {
+            self.backend_data.reset_buffers(output);
+        }
     }
 }

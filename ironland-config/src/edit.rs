@@ -82,6 +82,40 @@ pub fn save(full: &FullConfig) -> Result<PathBuf, String> {
     save_to(&path, full)
 }
 
+/// Puts every monitor in `doc` back to automatic placement, refresh rate and
+/// rotation (the file's side of [`crate::Config::reset_outputs`]).
+pub fn reset_outputs(doc: &mut DocumentMut) {
+    let Some(outputs) = doc.get_mut("outputs").and_then(Item::as_table_like_mut) else {
+        return;
+    };
+    for (_, output) in outputs.iter_mut() {
+        if let Some(output) = output.as_table_like_mut() {
+            for key in ["position", "mirror_of", "refresh_rate", "rotation"] {
+                output.remove(key);
+            }
+        }
+    }
+}
+
+/// [`reset_outputs`] in the config file currently in effect. If that is the
+/// system-wide one, the result is saved as the user's own file instead.
+/// Returns the path written, or `None` if there is no config file at all.
+pub fn save_reset_outputs() -> Result<Option<PathBuf>, String> {
+    let (_, active) = crate::Config::try_load()?;
+    let Some(active) = active else {
+        return Ok(None);
+    };
+    let mut doc = load_doc(&active)?;
+    reset_outputs(&mut doc);
+    let target = if active == Path::new(crate::SYSTEM_CONFIG_PATH) {
+        crate::user_config_path().ok_or("neither $XDG_CONFIG_HOME nor $HOME is set")?
+    } else {
+        active
+    };
+    write_atomic(&target, &doc.to_string())?;
+    Ok(Some(target))
+}
+
 pub fn ensure_table<'a>(doc: &'a mut DocumentMut, key: &str) -> &'a mut Table {
     if !doc.contains_key(key) {
         doc.insert(key, Item::Table(Table::new()));
@@ -500,5 +534,34 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(Config::from_toml(&text).unwrap().terminal, "kitty");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn resetting_outputs_keeps_only_the_primary_flag_and_other_settings() {
+        let text = r#"
+terminal = "foot" # mine
+
+[outputs.DP-2]
+primary = true
+refresh_rate = 179952
+rotation = 90
+
+[outputs.DP-2.position]
+x = 1920
+y = 0
+
+[outputs.HDMI-A-1]
+position = { left_of = "DP-2" }
+"#;
+        let mut expected = crate::Config::from_toml(text).unwrap();
+        expected.reset_outputs();
+        let mut doc: DocumentMut = text.parse().unwrap();
+        reset_outputs(&mut doc);
+
+        let config = crate::Config::from_toml(&doc.to_string()).unwrap();
+        assert_eq!(config, expected);
+        assert_eq!(config.primary_output_name(), Some("DP-2"));
+        assert_eq!(config.output_settings("HDMI-A-1"), OutputSettings::default());
+        assert!(doc.to_string().contains("# mine"));
     }
 }

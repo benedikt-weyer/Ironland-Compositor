@@ -231,6 +231,121 @@ pub fn resolve_output_position(
     (x, 0).into()
 }
 
+/// Resolves the whole monitor layout from the logical size of every connected
+/// output (in the order they were connected) and its settings.
+///
+/// Outputs at an explicit position go first, so auto-placed ones never land
+/// on top of them, and relative ones wait for the output they refer to. An
+/// output placed next to another one where a third already is pushes that one
+/// further out. Afterwards gaps are closed (the pointer couldn't cross them;
+/// they appear when an output is unplugged, scaled or turned) and the layout
+/// is shifted so nothing is at negative coordinates, which X11 windows can't
+/// handle.
+pub fn resolve_output_layout(
+    outputs: &[(String, Size<i32, Logical>)],
+    settings: impl Fn(&str) -> OutputSettings,
+) -> Vec<(String, Rectangle<i32, Logical>)> {
+    let mut pending: Vec<_> = outputs
+        .iter()
+        .map(|(name, size)| (name.clone(), *size, settings(name)))
+        .collect();
+    pending.sort_by_key(|(_, _, s)| {
+        s.mirror_of.is_some() || !matches!(s.position, Some(OutputPosition::Absolute { .. }))
+    });
+    let mut placed: Vec<(String, Rectangle<i32, Logical>)> = Vec::new();
+
+    while !pending.is_empty() {
+        let ready = pending.iter().position(|(_, _, settings)| {
+            reference_output(settings).is_none_or(|target| {
+                !outputs.iter().any(|(name, _)| name == target)
+                    || placed.iter().any(|(name, _)| name == target)
+            })
+        });
+        // A cycle in relative placement cannot be satisfied. Resolve one
+        // member with the normal fallback, then the remainder can follow.
+        let (name, size, settings) = pending.remove(ready.unwrap_or(0));
+        let rect = Rectangle::new(resolve_output_position(&settings, &name, size, &placed), size);
+        if settings.mirror_of.is_none() && placed.iter().any(|(_, other)| other.overlaps(rect)) {
+            make_room(&settings, size, &mut placed);
+        }
+        placed.push((name, rect));
+    }
+
+    close_gaps(&mut placed, |rect| (&mut rect.loc.x, rect.size.w));
+    close_gaps(&mut placed, |rect| (&mut rect.loc.y, rect.size.h));
+    let min_x = placed.iter().map(|(_, r)| r.loc.x).min().unwrap_or(0).min(0);
+    let min_y = placed.iter().map(|(_, r)| r.loc.y).min().unwrap_or(0).min(0);
+    for (_, rect) in &mut placed {
+        rect.loc -= (min_x, min_y).into();
+    }
+    placed
+}
+
+/// The output `settings` places its own one relative to, if any.
+fn reference_output(settings: &OutputSettings) -> Option<&str> {
+    if let Some(target) = &settings.mirror_of {
+        return Some(target);
+    }
+    match settings.position.as_ref()? {
+        OutputPosition::RightOf { right_of: target }
+        | OutputPosition::LeftOf { left_of: target }
+        | OutputPosition::Above { above: target }
+        | OutputPosition::Below { below: target } => Some(target),
+        OutputPosition::Absolute { .. } => None,
+    }
+}
+
+/// Moves the outputs beyond the one `settings` refers to out of the way of
+/// an output of `size` that is about to be placed next to it.
+fn make_room(
+    settings: &OutputSettings,
+    size: Size<i32, Logical>,
+    placed: &mut [(String, Rectangle<i32, Logical>)],
+) {
+    let Some(target) = reference_output(settings)
+        .and_then(|target| placed.iter().find(|(name, _)| name == target))
+        .map(|(_, rect)| *rect)
+    else {
+        return;
+    };
+    let end = target.loc + target.size;
+    for (_, rect) in placed {
+        match settings.position {
+            Some(OutputPosition::RightOf { .. }) if rect.loc.x >= end.x => rect.loc.x += size.w,
+            Some(OutputPosition::LeftOf { .. }) if rect.loc.x + rect.size.w <= target.loc.x => {
+                rect.loc.x -= size.w
+            }
+            Some(OutputPosition::Above { .. }) if rect.loc.y + rect.size.h <= target.loc.y => {
+                rect.loc.y -= size.h
+            }
+            Some(OutputPosition::Below { .. }) if rect.loc.y >= end.y => rect.loc.y += size.h,
+            _ => {}
+        }
+    }
+}
+
+/// Closes the stretches of one axis (`axis` picks a rectangle's start and
+/// length on it) that no output covers.
+fn close_gaps(
+    placed: &mut [(String, Rectangle<i32, Logical>)],
+    axis: impl Fn(&mut Rectangle<i32, Logical>) -> (&mut i32, i32),
+) {
+    let mut spans: Vec<(&mut i32, i32)> = placed.iter_mut().map(|(_, rect)| axis(rect)).collect();
+    spans.sort_by_key(|(start, _)| **start);
+    let mut shift = 0;
+    let mut covered: Option<i32> = None;
+    for (start, length) in spans {
+        *start -= shift;
+        if let Some(covered) = covered
+            && *start > covered
+        {
+            shift += *start - covered;
+            *start = covered;
+        }
+        covered = Some(covered.unwrap_or(i32::MIN).max(*start + length));
+    }
+}
+
 /// Whether `spec` names a modifier on its own (no `+`), meaning "trigger on
 /// a tap of this modifier alone" rather than a modifiers+key combo. Only the
 /// Super/logo modifier is meaningful here today.
@@ -408,6 +523,94 @@ mod tests {
 
     fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    /// Resolves `outputs` (name, size, position) and returns the locations.
+    fn layout(outputs: &[(&str, (i32, i32), Option<OutputPosition>)]) -> Vec<(String, (i32, i32))> {
+        let sizes: Vec<_> = outputs
+            .iter()
+            .map(|(name, (w, h), _)| (name.to_string(), size(*w, *h)))
+            .collect();
+        let mut placed: Vec<_> = resolve_output_layout(&sizes, |name| OutputSettings {
+            position: outputs.iter().find(|(n, ..)| *n == name).unwrap().2.clone(),
+            ..Default::default()
+        })
+        .into_iter()
+        .map(|(name, rect)| (name, (rect.loc.x, rect.loc.y)))
+        .collect();
+        placed.sort();
+        placed
+    }
+
+    fn at(name: &str, x: i32, y: i32) -> (String, (i32, i32)) {
+        (name.to_string(), (x, y))
+    }
+
+    fn left_of(target: &str) -> Option<OutputPosition> {
+        Some(OutputPosition::LeftOf { left_of: target.to_string() })
+    }
+
+    const BIG: (i32, i32) = (2560, 1440);
+    const HD: (i32, i32) = (1920, 1080);
+
+    #[test]
+    fn left_of_an_output_connected_later_stays_at_positive_coordinates() {
+        assert_eq!(
+            layout(&[("HDMI", HD, left_of("DP-2")), ("DP-2", BIG, None), ("DP-3", BIG, None)]),
+            [at("DP-2", 1920, 0), at("DP-3", 4480, 0), at("HDMI", 0, 0)]
+        );
+    }
+
+    #[test]
+    fn left_of_an_output_with_a_neighbour_goes_in_between() {
+        assert_eq!(
+            layout(&[("DP-2", BIG, None), ("DP-3", BIG, None), ("HDMI", HD, left_of("DP-3"))]),
+            [at("DP-2", 0, 0), at("DP-3", 4480, 0), at("HDMI", 2560, 0)]
+        );
+    }
+
+    #[test]
+    fn absolute_positions_are_kept_and_auto_placed_outputs_avoid_them() {
+        let pos = |x, y| Some(OutputPosition::Absolute { x, y });
+        assert_eq!(
+            layout(&[("HDMI", HD, pos(7040, 360)), ("DP-2", BIG, pos(1920, 0)), ("DP-3", BIG, pos(4480, 0))]),
+            [at("DP-2", 1920, 0), at("DP-3", 4480, 0), at("HDMI", 7040, 360)]
+        );
+        assert_eq!(
+            layout(&[("DP-2", BIG, None), ("HDMI", HD, pos(0, 0))]),
+            [at("DP-2", 1920, 0), at("HDMI", 0, 0)]
+        );
+    }
+
+    #[test]
+    fn gaps_left_by_a_smaller_or_missing_output_are_closed() {
+        let pos = |x, y| Some(OutputPosition::Absolute { x, y });
+        assert_eq!(
+            layout(&[("DP-2", (2048, 1152), pos(0, 0)), ("DP-3", BIG, pos(2560, 0)), ("HDMI", HD, pos(5120, 360))]),
+            [at("DP-2", 0, 0), at("DP-3", 2048, 0), at("HDMI", 4608, 360)]
+        );
+    }
+
+    #[test]
+    fn a_mirror_waits_for_the_output_it_duplicates() {
+        let sizes = [("HDMI".to_string(), size(1920, 1080)), ("DP-2".to_string(), size(2560, 1440))];
+        let placed = resolve_output_layout(&sizes, |name| OutputSettings {
+            mirror_of: (name == "HDMI").then(|| "DP-2".to_string()),
+            ..Default::default()
+        });
+        assert!(placed.iter().all(|(_, rect)| rect.loc == (0, 0).into()));
+    }
+
+    #[test]
+    fn unusable_references_still_place_every_output() {
+        assert_eq!(
+            layout(&[("DP-2", BIG, left_of("")), ("DP-3", BIG, left_of("DP-3"))]),
+            [at("DP-2", 0, 0), at("DP-3", 2560, 0)]
+        );
+        assert_eq!(
+            layout(&[("DP-2", BIG, left_of("DP-3")), ("DP-3", BIG, left_of("DP-2"))]).len(),
+            2
+        );
     }
 
     #[test]

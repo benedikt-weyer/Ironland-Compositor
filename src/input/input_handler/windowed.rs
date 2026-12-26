@@ -1,7 +1,7 @@
 use super::*;
 
 #[cfg(any(feature = "winit", feature = "x11"))]
-impl<BackendData: Backend> AnvilState<BackendData> {
+impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     pub fn process_input_event_windowed<B: InputBackend>(
         &mut self,
         event: InputEvent<B>,
@@ -56,8 +56,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         None,
                     );
 
-                    crate::shell::fixup_positions(&mut self.space, self.pointer.current_location());
-                    crate::shell::tiling::retile_all_outputs(self);
+                    self.relayout_outputs();
                     self.backend_data.reset_buffers(&output);
                 }
 
@@ -78,8 +77,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         None,
                     );
 
-                    crate::shell::fixup_positions(&mut self.space, self.pointer.current_location());
-                    crate::shell::tiling::retile_all_outputs(self);
+                    self.relayout_outputs();
                     self.backend_data.reset_buffers(&output);
                 }
 
@@ -104,8 +102,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     };
                     tracing::info!(?current_transform, ?new_transform, output = ?output.name(), "changing output transform");
                     output.change_current_state(None, Some(new_transform), None, None);
-                    crate::shell::fixup_positions(&mut self.space, self.pointer.current_location());
-                    crate::shell::tiling::retile_all_outputs(self);
+                    self.relayout_outputs();
                     self.backend_data.reset_buffers(&output);
                 }
 

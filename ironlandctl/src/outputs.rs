@@ -23,6 +23,15 @@ pub enum OutputsCommand {
         #[command(flatten)]
         args: SetArgs,
     },
+    /// Place several monitors at exact logical positions in one step.
+    Arrange {
+        /// e.g. "DP-1=0,0" "HDMI-A-1=2560,360"
+        #[arg(required = true, value_name = "CONNECTOR=X,Y")]
+        positions: Vec<Placement>,
+    },
+    /// Put every monitor back to automatic placement, refresh rate and
+    /// rotation. Keeps which one is primary.
+    Reset,
     /// Forget a monitor's settings, reverting it to auto-placed/extended.
     Remove { name: String },
     /// List currently connected monitors (via `wayland-info`).
@@ -30,6 +39,31 @@ pub enum OutputsCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// A monitor and the logical position to put it at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placement {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+impl std::str::FromStr for Placement {
+    type Err = String;
+
+    fn from_str(spec: &str) -> Result<Self, String> {
+        let parse = || {
+            let (name, position) = spec.rsplit_once('=')?;
+            let (x, y) = position.split_once(',')?;
+            Some(Placement {
+                name: Some(name.trim()).filter(|n| !n.is_empty())?.to_string(),
+                x: x.trim().parse().ok()?,
+                y: y.trim().parse().ok()?,
+            })
+        };
+        parse().ok_or_else(|| format!("expected CONNECTOR=X,Y, got {spec:?}"))
+    }
 }
 
 #[derive(Debug, Args)]
@@ -73,10 +107,10 @@ pub struct SetArgs {
     #[arg(long, value_name = "CONNECTOR", conflicts_with_all = ["right_of", "left_of", "above", "mirror_of", "x", "auto_position"])]
     pub below: Option<String>,
     /// Place this output at an exact logical position (needs --y too).
-    #[arg(long, requires = "y", conflicts_with_all = ["right_of", "left_of", "above", "below", "mirror_of", "auto_position"])]
+    #[arg(long, requires = "y", allow_negative_numbers = true, conflicts_with_all = ["right_of", "left_of", "above", "below", "mirror_of", "auto_position"])]
     pub x: Option<i32>,
     /// Paired with --x.
-    #[arg(long, requires = "x")]
+    #[arg(long, requires = "x", allow_negative_numbers = true)]
     pub y: Option<i32>,
     /// Clear any position/mirror override, reverting to auto-placement.
     #[arg(long, conflicts_with_all = ["right_of", "left_of", "above", "below", "mirror_of", "x"])]
@@ -154,14 +188,43 @@ fn settings_json(settings: &OutputSettings) -> serde_json::Value {
     serde_json::to_value(settings).unwrap_or(serde_json::Value::Null)
 }
 
-pub fn set(doc: &mut DocumentMut, name: &str, args: &SetArgs) -> Result<()> {
+fn output_table<'a>(doc: &'a mut DocumentMut, name: &str) -> &'a mut Table {
     let table = outputs_table(doc);
     if !table.contains_key(name) {
         table.insert(name, Item::Table(Table::new()));
     }
-    let out = table[name]
+    table[name]
         .as_table_mut()
-        .expect("config.toml has a non-table [outputs.<name>]");
+        .expect("config.toml has a non-table [outputs.<name>]")
+}
+
+fn set_absolute(out: &mut Table, x: i32, y: i32) {
+    out.remove("mirror_of");
+    let mut pos = Table::new();
+    pos.insert("x", value(i64::from(x)));
+    pos.insert("y", value(i64::from(y)));
+    pos.set_implicit(false);
+    out["position"] = Item::Table(pos);
+}
+
+pub fn arrange(doc: &mut DocumentMut, positions: &[Placement]) {
+    for Placement { name, x, y } in positions {
+        set_absolute(output_table(doc, name), *x, *y);
+    }
+}
+
+pub fn set(doc: &mut DocumentMut, name: &str, args: &SetArgs) -> Result<()> {
+    let targets = [&args.mirror_of, &args.right_of, &args.left_of, &args.above, &args.below];
+    for target in targets.into_iter().flatten() {
+        if target.trim().is_empty() {
+            bail!("which monitor should {name} be placed relative to? Got an empty name");
+        }
+        if target == name {
+            bail!("{name} can't be placed relative to itself");
+        }
+    }
+
+    let out = output_table(doc, name);
 
     if args.primary {
         out["primary"] = value(true);
@@ -207,12 +270,7 @@ pub fn set(doc: &mut DocumentMut, name: &str, args: &SetArgs) -> Result<()> {
         out.remove("mirror_of");
         out["position"] = position_table("below", target);
     } else if let (Some(x), Some(y)) = (args.x, args.y) {
-        out.remove("mirror_of");
-        let mut pos = Table::new();
-        pos.insert("x", value(i64::from(x)));
-        pos.insert("y", value(i64::from(y)));
-        pos.set_implicit(false);
-        out["position"] = Item::Table(pos);
+        set_absolute(out, x, y);
     }
 
     Ok(())
@@ -230,3 +288,50 @@ pub fn remove(doc: &mut DocumentMut, name: &str) {
 }
 
 pub use ironland_config::detect::{detect, format_refresh};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct SetCli {
+        #[command(flatten)]
+        args: SetArgs,
+    }
+
+    fn set_with(doc: &mut DocumentMut, name: &str, args: &[&str]) -> Result<()> {
+        let cli = SetCli::parse_from(["set"].iter().chain(args));
+        set(doc, name, &cli.args)
+    }
+
+    #[test]
+    fn relative_placement_needs_another_monitor() {
+        let mut doc = DocumentMut::new();
+        assert!(set_with(&mut doc, "HDMI-A-1", &["--left-of", ""]).is_err());
+        assert!(set_with(&mut doc, "HDMI-A-1", &["--left-of", "HDMI-A-1"]).is_err());
+        assert!(doc.is_empty());
+        set_with(&mut doc, "HDMI-A-1", &["--left-of", "DP-2"]).unwrap();
+        let config = Config::from_toml(&doc.to_string()).unwrap();
+        assert_eq!(get(&config, "HDMI-A-1"), "refresh=auto, left of DP-2");
+    }
+
+    #[test]
+    fn arrange_replaces_the_placement_of_each_named_monitor_only() {
+        let mut doc = DocumentMut::new();
+        set_with(&mut doc, "DP-3", &["--right-of", "DP-2"]).unwrap();
+        set_with(&mut doc, "HDMI-A-1", &["--mirror-of", "DP-2", "--rotation", "180"]).unwrap();
+        arrange(&mut doc, &["DP-2=0,0".parse().unwrap(), "HDMI-A-1=-1920,360".parse().unwrap()]);
+        let config = Config::from_toml(&doc.to_string()).unwrap();
+        assert_eq!(get(&config, "DP-2"), "refresh=auto, at (0, 0)");
+        assert_eq!(get(&config, "DP-3"), "refresh=auto, right of DP-2");
+        assert_eq!(get(&config, "HDMI-A-1"), "refresh=auto, rotated 180°, at (-1920, 360)");
+    }
+
+    #[test]
+    fn malformed_placements_are_rejected() {
+        for spec in ["DP-1", "DP-1=5", "=0,0", "DP-1=a,b"] {
+            assert!(spec.parse::<Placement>().is_err(), "{spec}");
+        }
+    }
+}

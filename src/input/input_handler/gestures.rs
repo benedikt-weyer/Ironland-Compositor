@@ -148,6 +148,7 @@ impl AnvilState<UdevData> {
             | KeyAction::ScaleUp
             | KeyAction::ScaleDown
             | KeyAction::RotateOutput
+            | KeyAction::ResetOutputs
             | KeyAction::ToggleTint => {
                 tracing::warn!(?gesture, ?action, "Action can't be triggered by a gesture, ignoring");
             }

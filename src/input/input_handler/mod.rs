@@ -178,7 +178,7 @@ impl AnvilState<UdevData> {
 
                     if let Some(geometry) = geometry {
                         let x = geometry.loc.x as f64 + geometry.size.w as f64 / 2.0;
-                        let y = geometry.size.h as f64 / 2.0;
+                        let y = geometry.loc.y as f64 + geometry.size.h as f64 / 2.0;
                         let location = (x, y).into();
                         let pointer = self.pointer.clone();
                         let under = self.surface_under(location);
@@ -194,98 +194,9 @@ impl AnvilState<UdevData> {
                         pointer.frame(self);
                     }
                 }
-                KeyAction::ScaleUp => {
-                    let pos = self.pointer.current_location().to_i32_round();
-                    let output = self
-                        .space
-                        .outputs()
-                        .find(|o| self.space.output_geometry(o).unwrap().contains(pos))
-                        .cloned();
-
-                    if let Some(output) = output {
-                        let (output_location, scale) = (
-                            self.space.output_geometry(&output).unwrap().loc,
-                            output.current_scale().fractional_scale(),
-                        );
-                        let new_scale = scale + 0.25;
-                        output.change_current_state(
-                            None,
-                            None,
-                            Some(Scale::Fractional(new_scale)),
-                            None,
-                        );
-
-                        let rescale = scale / new_scale;
-                        let output_location = output_location.to_f64();
-                        let mut pointer_output_location =
-                            self.pointer.current_location() - output_location;
-                        pointer_output_location.x *= rescale;
-                        pointer_output_location.y *= rescale;
-                        let pointer_location = output_location + pointer_output_location;
-
-                        crate::shell::fixup_positions(&mut self.space, pointer_location);
-                        crate::shell::tiling::retile_all_outputs(self);
-                        let pointer = self.pointer.clone();
-                        let under = self.surface_under(pointer_location);
-                        pointer.motion(
-                            self,
-                            under,
-                            &MotionEvent {
-                                location: pointer_location,
-                                serial: SCOUNTER.next_serial(),
-                                time: InputTime::now(),
-                            },
-                        );
-                        pointer.frame(self);
-                        self.backend_data.reset_buffers(&output);
-                    }
-                }
-                KeyAction::ScaleDown => {
-                    let pos = self.pointer.current_location().to_i32_round();
-                    let output = self
-                        .space
-                        .outputs()
-                        .find(|o| self.space.output_geometry(o).unwrap().contains(pos))
-                        .cloned();
-
-                    if let Some(output) = output {
-                        let (output_location, scale) = (
-                            self.space.output_geometry(&output).unwrap().loc,
-                            output.current_scale().fractional_scale(),
-                        );
-                        let new_scale = f64::max(1.0, scale - 0.25);
-                        output.change_current_state(
-                            None,
-                            None,
-                            Some(Scale::Fractional(new_scale)),
-                            None,
-                        );
-
-                        let rescale = scale / new_scale;
-                        let output_location = output_location.to_f64();
-                        let mut pointer_output_location =
-                            self.pointer.current_location() - output_location;
-                        pointer_output_location.x *= rescale;
-                        pointer_output_location.y *= rescale;
-                        let pointer_location = output_location + pointer_output_location;
-
-                        crate::shell::fixup_positions(&mut self.space, pointer_location);
-                        crate::shell::tiling::retile_all_outputs(self);
-                        let pointer = self.pointer.clone();
-                        let under = self.surface_under(pointer_location);
-                        pointer.motion(
-                            self,
-                            under,
-                            &MotionEvent {
-                                location: pointer_location,
-                                serial: SCOUNTER.next_serial(),
-                                time: InputTime::now(),
-                            },
-                        );
-                        pointer.frame(self);
-                        self.backend_data.reset_buffers(&output);
-                    }
-                }
+                KeyAction::ScaleUp => self.rescale_output_under_pointer(0.25),
+                KeyAction::ScaleDown => self.rescale_output_under_pointer(-0.25),
+                KeyAction::ResetOutputs => self.reset_outputs(),
                 KeyAction::RotateOutput => {
                     let pos = self.pointer.current_location().to_i32_round();
                     let output = self
@@ -307,8 +218,7 @@ impl AnvilState<UdevData> {
                             Transform::Flipped270 => Transform::Normal,
                         };
                         output.change_current_state(None, Some(new_transform), None, None);
-                        self.apply_output_positions();
-                        self.fit_to_turned_outputs();
+                        self.relayout_outputs();
                         self.backend_data.reset_buffers(&output);
                     }
                 }
@@ -394,5 +304,35 @@ impl AnvilState<UdevData> {
                 // other events are not handled in anvil (yet)
             }
         }
+    }
+
+    /// Changes the scale of the output under the pointer by `step`, keeping
+    /// the pointer at the same spot of the picture.
+    fn rescale_output_under_pointer(&mut self, step: f64) {
+        let pointer_location = self.pointer.current_location();
+        let Some(output) = self.space.output_under(pointer_location).next().cloned() else {
+            return;
+        };
+        let old_location = self.space.output_geometry(&output).unwrap().loc.to_f64();
+        let scale = output.current_scale().fractional_scale();
+        let new_scale = f64::max(1.0, scale + step);
+        output.change_current_state(None, None, Some(Scale::Fractional(new_scale)), None);
+        self.relayout_outputs();
+
+        let location = self.space.output_geometry(&output).unwrap().loc.to_f64()
+            + (pointer_location - old_location).upscale(scale / new_scale);
+        let pointer = self.pointer.clone();
+        let under = self.surface_under(location);
+        pointer.motion(
+            self,
+            under,
+            &MotionEvent {
+                location,
+                serial: SCOUNTER.next_serial(),
+                time: InputTime::now(),
+            },
+        );
+        pointer.frame(self);
+        self.backend_data.reset_buffers(&output);
     }
 }
