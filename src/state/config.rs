@@ -92,6 +92,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         if self.config.workspaces != old_config.workspaces {
             crate::shell::workspace::apply_config(self);
         }
+        crate::shell::workspace::rejoin_groups(self, &old_config);
         if self.config.outputs != old_config.outputs {
             BackendData::apply_output_config(self, &old_config);
             self.relayout_outputs();

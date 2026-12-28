@@ -122,6 +122,11 @@ pub struct OutputSettings {
     /// How far the picture is turned, for a monitor that isn't mounted
     /// upright. Pen and touch devices on the monitor follow it.
     pub rotation: Rotation,
+    /// Leaves this monitor out of the shared workspace switching of
+    /// [`WorkspaceMode::Combined`]: it stays on its workspace when the other
+    /// monitors switch, and is switched on its own. No effect in
+    /// [`WorkspaceMode::PerMonitor`], where every monitor is like that.
+    pub detached_workspaces: bool,
 }
 
 /// A clockwise rotation, written in degrees: 0, 90, 180 or 270.
@@ -200,7 +205,8 @@ pub struct InputDeviceSettings {
 
 /// Whether workspaces are independent per output ("split") or shared across
 /// every connected output ("combined", i.e. switching workspaces moves every
-/// monitor to the same slot at once, GNOME-style).
+/// monitor to the same slot at once, GNOME-style). Single monitors can be left
+/// out of that, see [`OutputSettings::detached_workspaces`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceMode {
@@ -1374,11 +1380,13 @@ impl Config {
     }
 
     /// Puts every monitor back to automatic placement, refresh rate and
-    /// rotation. Which one is primary is kept.
+    /// rotation. Which one is primary and which ones have their own workspaces
+    /// is kept.
     pub fn reset_outputs(&mut self) {
         for settings in self.outputs.values_mut() {
             *settings = OutputSettings {
                 primary: settings.primary,
+                detached_workspaces: settings.detached_workspaces,
                 ..Default::default()
             };
         }

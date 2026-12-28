@@ -12,7 +12,9 @@
 //! - **Mode** ([`crate::config::WorkspaceMode`]): in `PerMonitor` mode,
 //!   switching workspaces only touches the output the switch was requested
 //!   on. In `Combined` mode, every output is switched to the same index at
-//!   once, so all monitors always show "workspace N" together (GNOME-style).
+//!   once, so all monitors always show "workspace N" together (GNOME-style) -
+//!   except the ones with `detached_workspaces` set, which behave as in
+//!   `PerMonitor` mode (see [`switch_group`]).
 //!   Moving a window to an adjacent workspace always targets the window's
 //!   own output in both modes - workspaces don't relocate windows across
 //!   monitors, only across slots on their own.
@@ -106,10 +108,37 @@ impl WorkspaceState {
     }
 }
 
+/// Whether `output` switches workspaces together with the other monitors:
+/// `Combined` mode, and it isn't detached from it.
+fn is_combined(config: &Config, output: &Output) -> bool {
+    config.workspaces.mode == WorkspaceMode::Combined
+        && !config
+            .outputs
+            .get(&output.name())
+            .is_some_and(|settings| settings.detached_workspaces)
+}
+
+/// The outputs that switch workspaces when `output` does: every combined one
+/// if it is one of them, else just itself.
+fn switch_group(config: &Config, space: &Space<WindowElement>, output: &Output) -> Vec<Output> {
+    if !is_combined(config, output) {
+        return vec![output.clone()];
+    }
+    space.outputs().filter(|o| is_combined(config, o)).cloned().collect()
+}
+
+/// Another output that `output` has to show the same workspace as, if any.
+fn group_peer<'a>(config: &Config, space: &'a Space<WindowElement>, output: &Output) -> Option<&'a Output> {
+    if !is_combined(config, output) {
+        return None;
+    }
+    space.outputs().find(|o| *o != output && is_combined(config, o))
+}
+
 /// Sets up workspace state for a newly connected output: how many
-/// workspaces it starts with, and, in `Combined` mode, syncing its active
-/// index/count to whatever the other outputs are already showing so a
-/// hot-plugged monitor joins the same virtual desktop.
+/// workspaces it starts with, and, if it switches together with others (see
+/// [`switch_group`]), syncing its active index/count to whatever those are
+/// already showing so a hot-plugged monitor joins the same virtual desktop.
 ///
 /// Takes `config`/`space` rather than `&AnvilState` so it can be called from
 /// backend code that's already holding a disjoint mutable borrow of another
@@ -124,18 +153,12 @@ pub fn init_output(config: &Config, space: &Space<WindowElement>, output: &Outpu
     // molunga-shell's workspace indicator) until the user first navigated
     // away and back.
     let initial_count = if settings.dynamic { 1 } else { settings.count.max(1) };
-    let (active, count) = if settings.mode == WorkspaceMode::Combined {
-        space
-            .outputs()
-            .find(|o| *o != output)
-            .map(|o| {
-                let other = WorkspaceState::get(o);
-                (other.active(), other.count())
-            })
-            .unwrap_or((0, initial_count))
-    } else {
-        (0, initial_count)
-    };
+    let (active, count) = group_peer(config, space, output)
+        .map(|o| {
+            let other = WorkspaceState::get(o);
+            (other.active(), other.count())
+        })
+        .unwrap_or((0, initial_count));
     let ws = WorkspaceState::get(output);
     *ws.active.borrow_mut() = active;
     *ws.count.borrow_mut() = count;
@@ -228,11 +251,9 @@ pub(crate) fn restore_output<B: Backend>(state: &mut AnvilState<B>, output: &Out
     };
     let ws = WorkspaceState::get(output);
 
-    // In `Combined` mode every monitor shows the same workspace, so a
-    // returning one rejoins whatever the others are on now.
-    if state.config.workspaces.mode == WorkspaceMode::Combined
-        && let Some(other) = state.space.outputs().find(|o| *o != output)
-    {
+    // Combined monitors show the same workspace, so a returning one rejoins
+    // whatever the others are on now.
+    if let Some(other) = group_peer(&state.config, &state.space, output) {
         let other = WorkspaceState::get(other);
         let (active, count) = (other.active(), other.count());
         *ws.active.borrow_mut() = active;
@@ -328,11 +349,12 @@ pub fn apply_config<B: Backend>(state: &mut AnvilState<B>) {
     }
 
     let combined_active = outputs
-        .first()
+        .iter()
+        .find(|output| is_combined(&state.config, output))
         .map(|output| WorkspaceState::get(output).active().min(count - 1))
         .unwrap_or(0);
     for output in &outputs {
-        let target = if state.config.workspaces.mode == WorkspaceMode::Combined {
+        let target = if is_combined(&state.config, output) {
             combined_active
         } else {
             WorkspaceState::get(output).active().min(count - 1)
@@ -341,6 +363,40 @@ pub fn apply_config<B: Backend>(state: &mut AnvilState<B>) {
         // `set_active` returns early if the index was already right; make
         // sure a reduced destination workspace is reflowed either way.
         tiling::apply_layout(state, output);
+    }
+}
+
+/// After monitors were attached to the combined switching again (their
+/// `detached_workspaces` was turned off), brings each of them to the
+/// workspace the rest of the group is on. A newly detached one just stays
+/// where it is.
+pub(crate) fn rejoin_groups<B: Backend>(state: &mut AnvilState<B>, old_config: &Config) {
+    let (joined, group): (Vec<Output>, Vec<Output>) = state
+        .space
+        .outputs()
+        .filter(|output| is_combined(&state.config, output))
+        .cloned()
+        .partition(|output| !is_combined(old_config, output));
+    let Some(leader) = group.first().or(joined.first()) else {
+        return;
+    };
+    let active = WorkspaceState::get(leader).active();
+
+    let focused = tiling::current_focused_window(state);
+    let mut switched = false;
+    for output in &joined {
+        if WorkspaceState::get(output).active() != active {
+            set_active(state, output, active);
+            switched = true;
+        }
+    }
+    // Switching focuses a window on the switched monitor; a settings change
+    // shouldn't take the focus from a window that is still there.
+    if switched
+        && let Some(window) = focused
+        && window_home(&window).is_some_and(|(output, idx)| WorkspaceState::get(&output).active() == idx)
+    {
+        tiling::raise_and_focus(state, &window);
     }
 }
 
@@ -903,7 +959,7 @@ pub(crate) fn home_output(window: &WindowElement) -> Option<Output> {
     WindowHome::get(window).output.borrow().clone()
 }
 
-/// Switches `output` (and, in `Combined` mode, every output) `delta`
+/// Switches `output` (and every output of its [`switch_group`]) `delta`
 /// workspaces over (-1 = previous, +1 = next). No-op if that would go out
 /// of bounds.
 pub fn switch_workspace<B: Backend>(state: &mut AnvilState<B>, output: &Output, delta: i32) {
@@ -917,11 +973,7 @@ pub fn switch_workspace<B: Backend>(state: &mut AnvilState<B>, output: &Output, 
         return;
     };
 
-    let outputs: Vec<Output> = if state.config.workspaces.mode == WorkspaceMode::Combined {
-        state.space.outputs().cloned().collect()
-    } else {
-        vec![output.clone()]
-    };
+    let outputs = switch_group(&state.config, &state.space, output);
     for o in &outputs {
         set_active(state, o, new_idx);
     }
@@ -993,11 +1045,7 @@ pub fn move_focused_window<B: Backend>(state: &mut AnvilState<B>, delta: i32, fo
     }
 
     if follow {
-        let outputs: Vec<Output> = if state.config.workspaces.mode == WorkspaceMode::Combined {
-            state.space.outputs().cloned().collect()
-        } else {
-            vec![output.clone()]
-        };
+        let outputs = switch_group(&state.config, &state.space, &output);
         for o in &outputs {
             set_active(state, o, target_idx);
         }
@@ -1348,11 +1396,7 @@ pub(crate) fn overview_snapshot<B: Backend>(state: &AnvilState<B>) -> Vec<Overvi
 /// [`switch_workspace`]/[`move_focused_window`] this doesn't validate it
 /// against `count`/`dynamic` first.
 pub fn activate_workspace<B: Backend>(state: &mut AnvilState<B>, output: &Output, idx: usize) {
-    let outputs: Vec<Output> = if state.config.workspaces.mode == WorkspaceMode::Combined {
-        state.space.outputs().cloned().collect()
-    } else {
-        vec![output.clone()]
-    };
+    let outputs = switch_group(&state.config, &state.space, output);
     for o in &outputs {
         set_active(state, o, idx);
     }
@@ -1465,6 +1509,66 @@ pub(crate) fn activate_window<B: Backend>(state: &mut AnvilState<B>, window: &Wi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smithay::output::{PhysicalProperties, Subpixel};
+
+    /// Outputs named `names` in a space, with `mode` and `detached` ones.
+    fn setup(mode: WorkspaceMode, names: &[&str], detached: &[&str]) -> (Config, Space<WindowElement>, Vec<Output>) {
+        let mut config = Config::default();
+        config.workspaces.mode = mode;
+        for name in detached {
+            config.outputs.entry(name.to_string()).or_default().detached_workspaces = true;
+        }
+        let mut space = Space::default();
+        let outputs: Vec<Output> = names
+            .iter()
+            .map(|name| {
+                let properties = PhysicalProperties {
+                    size: (0, 0).into(),
+                    subpixel: Subpixel::Unknown,
+                    make: String::new(),
+                    model: String::new(),
+                    serial_number: String::new(),
+                };
+                Output::new(name.to_string(), properties)
+            })
+            .collect();
+        for output in &outputs {
+            space.map_output(output, (0, 0));
+        }
+        (config, space, outputs)
+    }
+
+    fn group_names(config: &Config, space: &Space<WindowElement>, output: &Output) -> Vec<String> {
+        switch_group(config, space, output).iter().map(Output::name).collect()
+    }
+
+    #[test]
+    fn a_detached_monitor_switches_alone_and_the_rest_without_it() {
+        let (config, space, outputs) = setup(WorkspaceMode::Combined, &["A", "B", "C"], &["B"]);
+        assert_eq!(group_names(&config, &space, &outputs[0]), ["A", "C"]);
+        assert_eq!(group_names(&config, &space, &outputs[1]), ["B"]);
+        assert_eq!(group_names(&config, &space, &outputs[2]), ["A", "C"]);
+    }
+
+    #[test]
+    fn combined_monitors_switch_together_and_split_ones_alone() {
+        let (config, space, outputs) = setup(WorkspaceMode::Combined, &["A", "B"], &[]);
+        assert_eq!(group_names(&config, &space, &outputs[1]), ["A", "B"]);
+        let (config, space, outputs) = setup(WorkspaceMode::PerMonitor, &["A", "B"], &["B"]);
+        assert_eq!(group_names(&config, &space, &outputs[0]), ["A"]);
+        assert_eq!(group_names(&config, &space, &outputs[1]), ["B"]);
+    }
+
+    #[test]
+    fn a_new_monitor_joins_the_group_but_never_a_detached_one() {
+        let (config, space, outputs) = setup(WorkspaceMode::Combined, &["A", "B", "C"], &["A"]);
+        *WorkspaceState::get(&outputs[0]).active.borrow_mut() = 3;
+        *WorkspaceState::get(&outputs[1]).active.borrow_mut() = 1;
+        init_output(&config, &space, &outputs[2]);
+        assert_eq!(WorkspaceState::get(&outputs[2]).active(), 1);
+        init_output(&config, &space, &outputs[0]);
+        assert_eq!(WorkspaceState::get(&outputs[0]).active(), 0);
+    }
 
     #[test]
     fn target_index_steps_within_bounds() {

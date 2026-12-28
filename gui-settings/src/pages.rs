@@ -118,7 +118,7 @@ const WORKSPACES: &[Section] = &[Section {
         Field::TransitionMs,
         Field::TransitionAxis,
     ],
-    hint: "Switch workspaces with Super+Left/Right, and move the focused window to an adjacent workspace with Super+Alt+Left/Right (both rebindable on the Shortcuts page). With a dynamic count, navigating or moving a window past the last workspace creates a new one, and empty trailing workspaces are dropped again automatically; otherwise the count above is fixed. Keeping disconnected monitors hides an unplugged monitor's windows (even the last one's) instead of moving them, and plugging it back into the same connector restores them where they were.",
+    hint: "Switch workspaces with Super+Left/Right, and move the focused window to an adjacent workspace with Super+Alt+Left/Right (both rebindable on the Shortcuts page). With a dynamic count, navigating or moving a window past the last workspace creates a new one, and empty trailing workspaces are dropped again automatically; otherwise the count above is fixed. With combined workspaces, single monitors can be left out on the Monitors page (\"Own workspaces\"): they stay put when the others switch, and switch on their own. Keeping disconnected monitors hides an unplugged monitor's windows (even the last one's) instead of moving them, and plugging it back into the same connector restores them where they were.",
 }];
 
 const FOCUS: &[Section] = &[

@@ -9,7 +9,7 @@ use iced::{
     widget::{button, column, container, pick_list, row, text, text_input},
 };
 use ironland_config::{
-    Config, InputDeviceSettings, OutputPosition, OutputSettings, Rotation,
+    Config, InputDeviceSettings, OutputPosition, OutputSettings, Rotation, WorkspaceMode,
     detect::{DetectedOutput, format_refresh},
     tablets::Tablet,
 };
@@ -207,6 +207,7 @@ pub enum Part {
     Primary,
     Refresh,
     Rotation,
+    Detached,
     Position,
 }
 
@@ -217,6 +218,8 @@ pub enum Message {
     Primary(String, bool),
     Refresh(String, RefreshChoice),
     Rotate(String, Rotation),
+    /// Leave the monitor out of the combined workspace switching, or not.
+    Detach(String, bool),
     Mode(String, PositionMode),
     Target(String, String),
     X(String, String),
@@ -330,6 +333,11 @@ impl State {
                 settings.rotation = rotation;
                 store(cfg, &name, settings);
             }
+            Message::Detach(name, detached) => {
+                let mut settings = cfg.output_settings(&name);
+                settings.detached_workspaces = detached;
+                store(cfg, &name, settings);
+            }
             Message::Mode(name, mode) => self.edit_draft(cfg, &name, |d| d.mode = mode),
             Message::Target(name, target) => self.edit_draft(cfg, &name, |d| d.target = target),
             Message::X(name, x) => self.edit_draft(cfg, &name, |d| d.x = x),
@@ -340,6 +348,7 @@ impl State {
                     Part::Primary => settings.primary = false,
                     Part::Refresh => settings.refresh_rate = None,
                     Part::Rotation => settings.rotation = Rotation::None,
+                    Part::Detached => settings.detached_workspaces = false,
                     Part::Position => {
                         settings.mirror_of = None;
                         settings.position = None;
@@ -622,7 +631,25 @@ impl State {
                 .then(|| Message::ResetPart(name.clone(), Part::Rotation)),
         );
 
-        let mut rows = vec![primary, refresh, rotation, position];
+        // Without combined workspaces every monitor has its own anyway.
+        let combined = cfg.workspaces.mode == WorkspaceMode::Combined;
+        let detached = ui::toggle_row(
+            if combined {
+                "Own workspaces (stays put when the other monitors switch)"
+            } else {
+                "Own workspaces (only matters with combined workspaces)"
+            },
+            settings.detached_workspaces,
+            combined.then(|| {
+                let name = name.clone();
+                move |on| Message::Detach(name.clone(), on)
+            }),
+            settings
+                .detached_workspaces
+                .then(|| Message::ResetPart(name.clone(), Part::Detached)),
+        );
+
+        let mut rows = vec![primary, refresh, rotation, detached, position];
         match draft.mode {
             PositionMode::Auto => {}
             PositionMode::Absolute => {
@@ -890,6 +917,16 @@ mod tests {
         let _ = state.update(&mut cfg, Message::Primary("DP-1".into(), true));
         assert!(cfg.outputs.contains_key("DP-1"));
         let _ = state.update(&mut cfg, Message::Primary("DP-1".into(), false));
+        assert!(!cfg.outputs.contains_key("DP-1"));
+    }
+
+    #[test]
+    fn a_monitor_can_be_detached_from_the_shared_workspaces() {
+        let mut cfg = Config::default();
+        let mut state = State::default();
+        let _ = state.update(&mut cfg, Message::Detach("DP-1".into(), true));
+        assert!(cfg.output_settings("DP-1").detached_workspaces);
+        let _ = state.update(&mut cfg, Message::ResetPart("DP-1".into(), Part::Detached));
         assert!(!cfg.outputs.contains_key("DP-1"));
     }
 

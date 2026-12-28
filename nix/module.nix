@@ -93,6 +93,9 @@ in
       `outputs."eDP-1"`, `outputs."HDMI-A-1"`): `primary` marks the main
       monitor, `refresh_rate` selects its refresh rate in millihertz,
       `rotation` turns its picture clockwise by 90, 180 or 270 degrees,
+      `detached_workspaces` (default false) leaves it out of the shared
+      switching of `workspaces.mode = "combined"`, so it stays put when the
+      other monitors switch and is switched on its own,
       `mirror_of` duplicates another output's position onto this one, and
       `position` places this output relative to another
       (`right_of`/`left_of`/`above`/`below`, each an output name) or at an
@@ -112,7 +115,7 @@ in
       was before a pen was used, once the pen leaves the tablet's range. And
       virtual desktops under `workspaces`: `mode` is `"per_monitor"`
       (default, each output has its own set) or `"combined"` (every output
-      switches together); `count` is the starting number of workspaces
+      switches together, except the ones with `detached_workspaces`); `count` is the starting number of workspaces
       (default 4); `dynamic` (default false), if true, grows the count on
       demand and prunes empty trailing workspaces automatically instead of
       keeping it fixed at `count`; `overlay` (default true) shows a row of

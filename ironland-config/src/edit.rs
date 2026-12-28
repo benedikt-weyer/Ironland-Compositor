@@ -321,6 +321,9 @@ pub fn write_full(doc: &mut DocumentMut, full: &FullConfig) {
                 value(i64::from(settings.rotation.degrees())),
             );
         }
+        if settings.detached_workspaces {
+            out.insert("detached_workspaces", value(true));
+        }
         if let Some(target) = &settings.mirror_of {
             out.insert("mirror_of", value(target.as_str()));
         }
@@ -456,6 +459,7 @@ mod tests {
                 primary: true,
                 refresh_rate: Some(59_940),
                 rotation: Rotation::Quarter,
+                detached_workspaces: true,
                 ..Default::default()
             },
         );
@@ -539,7 +543,7 @@ mod tests {
     }
 
     #[test]
-    fn resetting_outputs_keeps_only_the_primary_flag_and_other_settings() {
+    fn resetting_outputs_keeps_the_primary_and_detached_flags_and_other_settings() {
         let text = r#"
 terminal = "foot" # mine
 
@@ -554,6 +558,10 @@ y = 0
 
 [outputs.HDMI-A-1]
 position = { left_of = "DP-2" }
+
+[outputs.DP-3]
+rotation = 180
+detached_workspaces = true
 "#;
         let mut expected = crate::Config::from_toml(text).unwrap();
         expected.reset_outputs();
@@ -564,6 +572,10 @@ position = { left_of = "DP-2" }
         assert_eq!(config, expected);
         assert_eq!(config.primary_output_name(), Some("DP-2"));
         assert_eq!(config.output_settings("HDMI-A-1"), OutputSettings::default());
+        assert_eq!(
+            config.output_settings("DP-3"),
+            OutputSettings { detached_workspaces: true, ..Default::default() }
+        );
         assert!(doc.to_string().contains("# mine"));
     }
 }

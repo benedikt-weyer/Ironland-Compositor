@@ -30,7 +30,8 @@ pub enum OutputsCommand {
         positions: Vec<Placement>,
     },
     /// Put every monitor back to automatic placement, refresh rate and
-    /// rotation. Keeps which one is primary.
+    /// rotation. Keeps which one is primary and which have their own
+    /// workspaces.
     Reset,
     /// Forget a monitor's settings, reverting it to auto-placed/extended.
     Remove { name: String },
@@ -90,6 +91,14 @@ pub struct SetArgs {
     /// Turn the picture clockwise by 0, 90, 180 or 270 degrees.
     #[arg(long, value_name = "DEGREES")]
     pub rotation: Option<Rotation>,
+
+    /// Keep this monitor on its workspace when the others switch, and switch
+    /// it on its own (only matters while workspaces.mode is "combined").
+    #[arg(long, conflicts_with = "attach_workspaces")]
+    pub detach_workspaces: bool,
+    /// Switch this monitor's workspaces together with the others again.
+    #[arg(long)]
+    pub attach_workspaces: bool,
 
     /// Duplicate ("mirror") another output instead of extending the desktop.
     #[arg(long, value_name = "CONNECTOR", conflicts_with_all = ["right_of", "left_of", "above", "below", "x", "auto_position"])]
@@ -166,6 +175,9 @@ fn describe(settings: &OutputSettings) -> String {
     }
     if settings.rotation != Rotation::None {
         parts.push(format!("rotated {}°", settings.rotation.degrees()));
+    }
+    if settings.detached_workspaces {
+        parts.push("own workspaces".to_string());
     }
     if let Some(target) = &settings.mirror_of {
         parts.push(format!("mirrors {target}"));
@@ -251,6 +263,12 @@ pub fn set(doc: &mut DocumentMut, name: &str, args: &SetArgs) -> Result<()> {
         None => {}
     }
 
+    if args.detach_workspaces {
+        out["detached_workspaces"] = value(true);
+    } else if args.attach_workspaces {
+        out.remove("detached_workspaces");
+    }
+
     if args.auto_position {
         out.remove("mirror_of");
         out.remove("position");
@@ -326,6 +344,21 @@ mod tests {
         assert_eq!(get(&config, "DP-2"), "refresh=auto, at (0, 0)");
         assert_eq!(get(&config, "DP-3"), "refresh=auto, right of DP-2");
         assert_eq!(get(&config, "HDMI-A-1"), "refresh=auto, rotated 180°, at (-1920, 360)");
+    }
+
+    #[test]
+    fn a_monitor_can_be_detached_from_the_shared_workspaces_and_attached_again() {
+        let mut doc = DocumentMut::new();
+        set_with(&mut doc, "DP-3", &["--detach-workspaces"]).unwrap();
+        // An unrelated edit leaves it alone.
+        set_with(&mut doc, "DP-3", &["--primary"]).unwrap();
+        let config = Config::from_toml(&doc.to_string()).unwrap();
+        assert!(config.output_settings("DP-3").detached_workspaces);
+        assert_eq!(get(&config, "DP-3"), "primary, refresh=auto, own workspaces, position=auto");
+
+        set_with(&mut doc, "DP-3", &["--attach-workspaces"]).unwrap();
+        let config = Config::from_toml(&doc.to_string()).unwrap();
+        assert!(!config.output_settings("DP-3").detached_workspaces);
     }
 
     #[test]

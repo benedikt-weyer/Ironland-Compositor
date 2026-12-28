@@ -29,6 +29,7 @@ ironlandctl shortcuts events add nexus super+n
 ironlandctl outputs list
 ironlandctl outputs set eDP-1 --primary
 ironlandctl outputs set HDMI-A-1 --right-of eDP-1 --refresh-hz 144
+ironlandctl outputs set HDMI-A-1 --detach-workspaces   # stays put when the others switch
 ironlandctl outputs detect   # via wayland-info
 
 # Let the compositor start the shell once the session is ready.
