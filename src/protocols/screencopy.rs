@@ -24,14 +24,16 @@
 //! exe` read). That path is looked up in [`ScreencopyState`]'s grant table:
 //!
 //! - A prior **Allow** completes the capture immediately.
-//! - A prior **Deny**, or no decision yet, fails the capture
-//!   ([`CaptureFailureReason::Unknown`]) without reading any pixels. With
-//!   no decision on file, it additionally queues an on-screen prompt (see
-//!   `crate::permission_prompt`) naming that executable path; the client's
-//!   *next* capture attempt (after the user answers - most callers,
-//!   including this compositor's own shell's screenshot tool and
-//!   `ironland-portal-screenshot`, simply retry on failure) succeeds or
-//!   fails accordingly, and the decision is remembered from then on.
+//! - A prior **Deny** fails the capture ([`CaptureFailureReason::Unknown`])
+//!   without reading any pixels.
+//! - With no decision on file, an on-screen prompt (see
+//!   `crate::permission_prompt`) naming that executable path is queued and
+//!   the capture is held ([`ScreencopyState::hold_frame`]) until the user
+//!   answers it: it then completes with the screen as it is at that moment,
+//!   or fails, and the decision is remembered from then on. It is not
+//!   failed right away because clients don't retry: to them a failure is
+//!   final (Quickshell drops the whole recording), so the screenshot that
+//!   raised the prompt would be lost.
 //!
 //! This means every capturer - this compositor's own shell included - goes
 //! through the exact same gate; nothing is special-cased.
@@ -89,7 +91,7 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::{ExportMem, Renderer};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
-use smithay::reexports::wayland_server::{Client, DisplayHandle};
+use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource};
 use smithay::utils::{Buffer as BufferCoord, Rectangle, Size, Transform};
 use smithay::wayland::image_capture_source::ImageCaptureSource;
 use smithay::wayland::image_copy_capture::{
@@ -101,6 +103,14 @@ use smithay::wayland::shm::with_buffer_contents_mut;
 /// first capture request queued (see `ImageCopyCaptureHandler::frame` in
 /// `crate::state`).
 pub struct FirstCaptureDone;
+
+/// A capture waiting for the user to answer its executable's prompt.
+#[derive(Debug)]
+struct UndecidedCapture {
+    subject: String,
+    source: ImageCaptureSource,
+    frame: Frame,
+}
 
 /// Compositor-side state for the image-copy-capture pipeline: sessions kept
 /// alive for their duration, capture requests waiting on the next rendered
@@ -116,6 +126,9 @@ pub struct ScreencopyState {
     /// but not yet fulfilled, keyed by output name. Drained by [`fulfill`]
     /// after the next successful render of that output.
     pending: HashMap<String, Vec<Frame>>,
+    /// Captures by executables the user has yet to decide about, held until
+    /// the prompt is answered; see [`Self::hold_frame`].
+    undecided: Vec<UndecidedCapture>,
     /// Per-executable-path capture decisions, for this compositor process's
     /// lifetime only; see [`Self::grant`]/[`Self::set_grant`] and the
     /// module doc for why these deliberately aren't persisted to disk.
@@ -125,6 +138,29 @@ pub struct ScreencopyState {
 impl ScreencopyState {
     pub fn queue_frame(&mut self, output_name: String, frame: Frame) {
         self.pending.entry(output_name).or_default().push(frame);
+    }
+
+    /// Holds a capture by `subject` until [`Self::take_undecided`] is called
+    /// with the user's answer. Captures given up by their client in the
+    /// meantime are dropped here, so they can't pile up behind a prompt
+    /// nobody answers.
+    pub fn hold_frame(&mut self, subject: String, source: ImageCaptureSource, frame: Frame) {
+        self.undecided
+            .retain(|held| !held.frame.has_failed() && held.frame.buffer().is_alive());
+        self.undecided.push(UndecidedCapture {
+            subject,
+            source,
+            frame,
+        });
+    }
+
+    /// Takes every capture held for `subject`, in the order they came in.
+    pub fn take_undecided(&mut self, subject: &str) -> Vec<(ImageCaptureSource, Frame)> {
+        self.undecided
+            .extract_if(.., |held| held.subject == subject)
+            .filter(|held| !held.frame.has_failed())
+            .map(|held| (held.source, held.frame))
+            .collect()
     }
 
     /// Takes every capture request still waiting on `output`'s next

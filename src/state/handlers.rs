@@ -614,7 +614,6 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
     }
 
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
-        use smithay::output::WeakOutput;
         use smithay::wayland::image_copy_capture::CaptureFailureReason;
 
         // Gate here, not at session creation: negotiating a session never
@@ -641,16 +640,30 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
             None => {
                 self.permission_prompt.queue_internal(
                     crate::permission_prompt::PromptKind::Capture,
-                    subject,
+                    subject.clone(),
                     "capture your screen".to_string(),
                 );
-                frame.fail(CaptureFailureReason::Unknown);
+                // Goes on in `internal_prompt_resolved`.
+                self.screencopy.hold_frame(subject, session.source(), frame);
                 return;
             }
         }
 
-        let Some(output) = session
-            .source()
+        self.start_capture(&session.source(), frame);
+    }
+
+    fn session_destroyed(&mut self, session: SessionRef) {
+        self.screencopy.forget_session(&session);
+    }
+}
+
+impl<BackendData: Backend> AnvilState<BackendData> {
+    /// Queues a capture of `source` that its client is allowed to make.
+    fn start_capture(&mut self, source: &ImageCaptureSource, frame: Frame) {
+        use smithay::output::WeakOutput;
+        use smithay::wayland::image_copy_capture::CaptureFailureReason;
+
+        let Some(output) = source
             .user_data()
             .get::<WeakOutput>()
             .and_then(WeakOutput::upgrade)
@@ -667,18 +680,13 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
         // a session's very first capture forces a full redraw - otherwise a
         // recorder started on a static screen would never get an initial
         // frame. Later frames only ever need to carry what changed.
-        if session
-            .source()
+        if source
             .user_data()
             .insert_if_missing(|| crate::screencopy::FirstCaptureDone)
         {
             self.backend_data.reset_buffers(&output);
         }
         self.screencopy.queue_frame(output.name(), frame);
-    }
-
-    fn session_destroyed(&mut self, session: SessionRef) {
-        self.screencopy.forget_session(&session);
     }
 }
 
@@ -695,7 +703,16 @@ impl<BackendData: Backend> crate::permission_prompt::PermissionPromptHandler for
     ) {
         match kind {
             crate::permission_prompt::PromptKind::Capture => {
+                let held = self.screencopy.take_undecided(&subject);
                 self.screencopy.set_grant(subject, allowed);
+                for (source, frame) in held {
+                    if allowed {
+                        self.start_capture(&source, frame);
+                    } else {
+                        frame.fail(smithay::wayland::image_copy_capture::CaptureFailureReason::Unknown);
+                    }
+                }
+                self.request_redraw();
             }
             crate::permission_prompt::PromptKind::ClipboardHistory => {
                 crate::clipboard::resolve_grant(self, subject, allowed);

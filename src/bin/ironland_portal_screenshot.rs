@@ -40,12 +40,12 @@
 //!
 //! Even once this layer approves an `app_id`, the actual `capture` request
 //! still has to clear the compositor's own gate on this binary's
-//! executable path (see `crate::screencopy`'s module doc) - on a fresh
-//! install that means the *very first* `Screenshot()` call ever, from any
-//! app, fails with a compositor-drawn (or shell-rendered) prompt asking to
-//! approve `ironland-portal-screenshot` itself; the caller has to be asked
-//! again afterward; every call after that first approval only needs the
-//! per-`app_id` layer above.
+//! executable path (see `crate::screencopy`'s module doc) - the first
+//! `Screenshot()` call after the compositor started, from any app, also
+//! shows a compositor-drawn prompt asking to approve
+//! `ironland-portal-screenshot` itself, and the capture waits for the
+//! answer; every call after that approval only needs the per-`app_id`
+//! layer above.
 //!
 //! `app_id` here is whatever xdg-desktop-portal passes us, which for a
 //! non-sandboxed caller can be empty - such callers share one persisted

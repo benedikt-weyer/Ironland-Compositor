@@ -27,10 +27,9 @@
 //! per-`app_id` decision (`$XDG_CONFIG_HOME/ironland-compositor/
 //! screencast-permissions.json`), asked for on first use through
 //! `ironland-permission-prompt-v1`; and the compositor's own per-executable
-//! gate on every actual capture. On a fresh install the compositor's gate
-//! fails this binary's first captures until the user approves
-//! `ironland-portal-screencast` itself - the pump just keeps retrying, so
-//! the stream starts delivering frames once that's answered.
+//! gate on every actual capture. The compositor's gate holds this binary's
+//! first capture until the user approves `ironland-portal-screencast`
+//! itself, so the stream starts delivering frames once that's answered.
 //!
 //! ## Scope
 //!
