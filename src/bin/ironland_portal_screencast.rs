@@ -735,9 +735,7 @@ fn buffers_pod(width: u32, height: u32) -> Vec<u8> {
     let stride = (width * BYTES_PER_PIXEL) as i32;
     let size = stride * height as i32;
     // A bitmask of `spa_data_type`s, offered as a flags choice with only a
-    // default (what other portal backends send). Offering extra types, or
-    // repeating the mask as a selectable flag, made PipeWire log `invalid
-    // memory type 6` (the mask itself) for every buffer and never stream.
+    // default (what other portal backends send).
     let data_types = 1i32 << spa::sys::SPA_DATA_MemFd;
     let obj = spa::pod::object!(
         spa::utils::SpaTypes::ObjectParamBuffers,
@@ -856,9 +854,11 @@ fn run_pipewire(
         stream.connect(
             spa::utils::Direction::Output,
             None,
-            pw::stream::StreamFlags::DRIVER
-                | pw::stream::StreamFlags::ALLOC_BUFFERS
-                | pw::stream::StreamFlags::MAP_BUFFERS,
+            // Not `ALLOC_BUFFERS`: with it PipeWire allocates nothing and
+            // expects an `add_buffer` callback to provide the memory. Without
+            // one, consumers only get empty frames (a black image) and
+            // PipeWire logs `invalid memory type <the dataType mask>`.
+            pw::stream::StreamFlags::DRIVER | pw::stream::StreamFlags::MAP_BUFFERS,
             &mut params,
         )?;
 
