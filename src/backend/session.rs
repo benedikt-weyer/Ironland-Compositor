@@ -12,6 +12,15 @@ use std::process::Command;
 /// `XDG_CURRENT_DESKTOP` value advertised to session services.
 const DESKTOP_NAME: &str = "ironland-compositor";
 
+/// The transient units D-Bus activation runs our own portal backends in
+/// (`ironland-portal-global-shortcuts`, `-screenshot` and `-screencast`), as
+/// `systemctl` globs. dbus-broker names them
+/// `dbus-<connection>-<bus name>@<counter>.service`.
+const PORTAL_UNITS: [&str; 2] = [
+    "dbus-*-org.freedesktop.impl.portal.desktop.ironland@*.service",
+    "dbus-*-org.freedesktop.impl.portal.desktop.ironland.*@*.service",
+];
+
 /// Exports the session environment to `systemd --user` and D-Bus, then
 /// starts `graphical-session.target`. Call this once the Wayland socket
 /// is up and ready to accept clients.
@@ -52,6 +61,15 @@ pub fn announce_session_start(socket_name: Option<&str>, shell_unit: Option<&str
     });
     run("dbus-update-activation-environment", |cmd| {
         cmd.arg("--systemd").args(vars);
+    });
+    // Our portal backends belong to no session unit, so ones from an earlier
+    // session outlive a logout for as long as the `systemd --user` manager
+    // does. They would keep answering requests with the build (and the
+    // Wayland connection) of back then. Stop them after the environment is
+    // updated and before the target below brings `xdg-desktop-portal` up, so
+    // that they get activated afresh. Matching no unit is not an error.
+    run("systemctl", |cmd| {
+        cmd.arg("--user").arg("stop").args(PORTAL_UNITS);
     });
     // `graphical-session.target` itself refuses manual starts (it's meant to
     // be pulled in as a dependency, normally by a display manager's login
