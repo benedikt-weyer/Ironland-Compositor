@@ -887,9 +887,9 @@ pub struct Config {
     /// Command spawned by the `open_file_manager` action.
     pub file_manager: String,
     /// Whether windows may get a compositor-drawn header bar ("top bar") for
-    /// server-side decoration. Off by default: a client's request for
-    /// server-side decoration is overridden back to client-side, so no
-    /// header bar is drawn regardless of what individual clients ask for.
+    /// server-side decoration. Off by default: a client asking for
+    /// server-side decoration still gets it granted, so it draws no title bar
+    /// of its own, but the compositor doesn't draw a header bar either.
     pub top_bar: bool,
     /// Path to an image file (PNG/JPEG/WebP) to use as the desktop
     /// background, scaled and center-cropped to cover each output. `None`

@@ -1125,7 +1125,7 @@ pub fn move_focused_window_to_monitor<B: Backend>(state: &mut AnvilState<B>, dir
         WorkspaceState::get(&target)
             .floating_slot(target_idx)
             .push(window.clone());
-        tiling::center_on_output(state, &window, &target);
+        tiling::center_on_output(state, &window, &target, window.geometry().size);
         if let Some(loc) = state.space.element_location(&window) {
             *home.floating_pos.borrow_mut() = Some(loc);
         }

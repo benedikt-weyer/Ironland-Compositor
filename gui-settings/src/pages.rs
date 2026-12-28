@@ -103,7 +103,7 @@ const KEYBOARD: &[Section] = &[
     Section {
         title: "Windows and lock",
         fields: &[Field::TopBar, Field::LockOnLidClose],
-        hint: "The top bar is the compositor-drawn window header/title bar. It's off by default, so windows get no server-side decoration no matter what they request.",
+        hint: "The top bar is the compositor-drawn window header/title bar. It's off by default, so windows that leave their title bar to the compositor have none.",
     },
 ];
 

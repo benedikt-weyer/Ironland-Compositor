@@ -10,12 +10,17 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     backend::input::InputTime,
-    desktop::{Space, layer_map_for_output, space::SpaceElement},
+    desktop::{Space, layer_map_for_output},
     input::pointer::MotionEvent,
     output::Output,
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::protocol::wl_surface::WlSurface,
+    },
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
-    wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
+    wayland::{
+        compositor::with_states,
+        shell::xdg::{SurfaceCachedState, ToplevelState},
+    },
 };
 
 use crate::{
@@ -629,6 +634,26 @@ fn set_tile_clip(window: &WindowElement, rect: Option<Rectangle<i32, Logical>>) 
     }
 }
 
+/// Tells a client whether its window is tiled. Without this a configure's size
+/// is only a hint to a floating window, and toolkits (winit among them) go on
+/// resizing themselves away from it. Returns whether anything changed.
+pub(crate) fn set_tiled_states(state: &mut ToplevelState, tiled: bool) -> bool {
+    let mut changed = false;
+    for edge in [
+        xdg_toplevel::State::TiledLeft,
+        xdg_toplevel::State::TiledRight,
+        xdg_toplevel::State::TiledTop,
+        xdg_toplevel::State::TiledBottom,
+    ] {
+        changed |= if tiled {
+            state.states.set(edge)
+        } else {
+            state.states.unset(edge)
+        };
+    }
+    changed
+}
+
 /// The global-logical rect `window` must not draw outside of, if it's tiled.
 pub(crate) fn tile_clip(window: &WindowElement) -> Option<Rectangle<i32, Logical>> {
     window.user_data().get::<TileClip>().and_then(|clip| *clip.0.borrow())
@@ -861,8 +886,14 @@ pub(crate) fn resync_committed_window<BackendData: Backend>(state: &mut AnvilSta
     if let Some(assigned) = assigned_tile_rect(state, &window, &output, idx) {
         let min = window_min_size(&window);
         if (min.w > 0 && min.w > assigned.size.w) || (min.h > 0 && min.h > assigned.size.h) {
+            // Not the tile's size, which the window has just said is too small.
+            let size = Size::from((assigned.size.w.max(min.w), assigned.size.h.max(min.h)));
+            #[allow(irrefutable_let_patterns)]
+            if let Some(toplevel) = window.0.toplevel() {
+                toplevel.with_pending_state(|s| s.size = Some(size));
+            }
             untile_window(state, &window);
-            center_on_output(state, &window, &output);
+            center_on_output(state, &window, &output, size);
             return;
         }
     }
@@ -908,7 +939,8 @@ fn window_min_size(window: &WindowElement) -> smithay::utils::Size<i32, Logical>
     (0, 0).into()
 }
 
-/// Centers `window` (assumed already mapped, e.g. just untiled) on `output`,
+/// Centers `window` (assumed already mapped, e.g. just untiled), which has or
+/// is about to get the given `size`, on `output`,
 /// clamped so it starts fully on-screen even when its own size is larger
 /// than the output - the compositor can reposition it, it just can't force
 /// it smaller than the minimum size the client itself has declared.
@@ -916,11 +948,11 @@ pub(crate) fn center_on_output<BackendData: Backend>(
     state: &mut AnvilState<BackendData>,
     window: &WindowElement,
     output: &Output,
+    size: Size<i32, Logical>,
 ) {
     let Some(output_geo) = state.space.output_geometry(output) else {
         return;
     };
-    let size = window.geometry().size;
     let x = output_geo.loc.x + ((output_geo.size.w - size.w) / 2).max(0);
     let y = output_geo.loc.y + ((output_geo.size.h - size.h) / 2).max(0);
     state.space.map_element(window.clone(), (x, y), false);
@@ -1028,12 +1060,9 @@ fn apply_layout_impl<BackendData: Backend>(state: &mut AnvilState<BackendData>, 
             #[allow(irrefutable_let_patterns)]
             if let Some(toplevel) = window.0.toplevel() {
                 let changed = toplevel.with_pending_state(|s| {
-                    if s.size != Some(rect.size) {
-                        s.size = Some(rect.size);
-                        true
-                    } else {
-                        false
-                    }
+                    let resized = s.size != Some(rect.size);
+                    s.size = Some(rect.size);
+                    set_tiled_states(s, true) | resized
                 });
                 if changed && toplevel.is_initial_configure_sent() {
                     toplevel.send_pending_configure();
@@ -1162,6 +1191,13 @@ pub fn untile_window<BackendData: Backend>(state: &mut AnvilState<BackendData>, 
     };
     let removed = TilingState::tree_mut(&output, idx).remove(window);
     if removed {
+        #[allow(irrefutable_let_patterns)]
+        if let Some(toplevel) = window.0.toplevel()
+            && toplevel.with_pending_state(|s| set_tiled_states(s, false))
+            && toplevel.is_initial_configure_sent()
+        {
+            toplevel.send_pending_configure();
+        }
         crate::shell::workspace::mark_floating(state, window, &output, idx);
         if idx == WorkspaceState::get(&output).active() {
             apply_layout_animated(state, &output);

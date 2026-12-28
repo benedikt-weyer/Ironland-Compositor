@@ -291,7 +291,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         #[allow(irrefutable_let_patterns)]
         if let Some(toplevel) = window.0.toplevel() {
             if let Some(size) = size {
-                toplevel.with_pending_state(|state| state.size = Some(size));
+                toplevel.with_pending_state(|state| {
+                    state.size = Some(size);
+                    tiling::set_tiled_states(state, true);
+                });
             }
             toplevel.send_configure();
         }

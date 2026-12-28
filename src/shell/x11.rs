@@ -115,8 +115,8 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
             unreachable!()
         };
         // `top_bar` is the user's global switch for the compositor-drawn
-        // window header bar - same gating as the xdg-decoration path in
-        // `state.rs`'s `XdgDecorationHandler::request_mode`. X11 windows
+        // window header bar - same gating as for xdg toplevels in
+        // `shell/xdg.rs`'s `ack_configure`. X11 windows
         // have no xdg-decoration negotiation, so this has to be applied
         // here instead, using the window's own motif decoration hint only
         // to decide whether it *wants* SSD, not whether it's allowed to

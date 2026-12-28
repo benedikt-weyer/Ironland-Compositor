@@ -473,14 +473,13 @@ impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
     fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
         use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 
-        // `top_bar` is the user's global switch for the compositor-drawn
-        // window header bar. With it off, a client asking for server-side
-        // decoration is overridden back to client-side so the header bar
-        // never appears, no matter what individual clients request.
-        let allow_ssd = self.config.top_bar;
+        // Granted even with `top_bar` off: client-side doesn't mean
+        // "undecorated" but "draw your own", so refusing would have the
+        // client put up a title bar of its own. Whether the compositor draws
+        // a header bar is decided separately, in `ack_configure`.
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(match mode {
-                DecorationMode::ServerSide if allow_ssd => Mode::ServerSide,
+                DecorationMode::ServerSide => Mode::ServerSide,
                 _ => Mode::ClientSide,
             });
         });

@@ -84,8 +84,8 @@ in
       browser/file manager launched by `open_browser`/`open_file_manager`
       under `browser`/`file_manager`,
       `top_bar` (whether windows may get a compositor-drawn header/title
-      bar for server-side decoration; off by default, so a client's request
-      for one is overridden back to client-side), key bindings under
+      bar for server-side decoration; off by default, so windows that leave
+      their decoration to the compositor have none), key bindings under
       `shortcuts` —
       only the actions you set there override the built-in defaults, so a
       partial table is fine — and

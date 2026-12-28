@@ -72,19 +72,18 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
         if top_bar_changed {
             use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-            let mode = if self.config.top_bar {
-                Mode::ServerSide
-            } else {
-                Mode::ClientSide
-            };
-            let windows: Vec<_> = self.space.elements().cloned().collect();
-            for window in windows {
-                window.set_ssd(self.config.top_bar);
+            // The negotiated modes don't depend on `top_bar`, only whether
+            // server-side decorated windows get a header bar.
+            for window in crate::shell::workspace::all_windows(self) {
+                #[allow(irrefutable_let_patterns)]
                 if let Some(toplevel) = window.0.toplevel() {
-                    toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
-                    if toplevel.is_initial_configure_sent() {
-                        toplevel.send_pending_configure();
-                    }
+                    let is_ssd =
+                        toplevel.with_pending_state(|state| state.decoration_mode == Some(Mode::ServerSide));
+                    window.set_ssd(self.config.top_bar && is_ssd);
+                }
+                #[cfg(feature = "xwayland")]
+                if let Some(xsurface) = window.0.x11_surface() {
+                    window.set_ssd(self.config.top_bar && !xsurface.is_decorated());
                 }
             }
         }

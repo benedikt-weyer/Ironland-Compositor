@@ -329,7 +329,9 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                     .decoration_mode
                     .map(|mode| mode == Mode::ServerSide)
                     .unwrap_or(false);
-                window.set_ssd(is_ssd);
+                // `top_bar` is the user's global switch for the header bar;
+                // without it a server-side decorated window has no decoration.
+                window.set_ssd(is_ssd && self.config.top_bar);
             }
         }
     }
