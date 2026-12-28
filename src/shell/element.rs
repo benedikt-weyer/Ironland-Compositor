@@ -1,3 +1,5 @@
+#[cfg(feature = "xwayland")]
+use std::cell::Cell;
 use std::{borrow::Cow, time::Duration};
 
 use smithay::{
@@ -48,6 +50,11 @@ use crate::{
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowElement(pub Window);
+
+/// Set once an X11 window was unmapped, see [`WindowElement::mark_withdrawn`].
+#[cfg(feature = "xwayland")]
+#[derive(Default)]
+struct Withdrawn(Cell<bool>);
 
 impl WindowElement {
     pub fn surface_under(
@@ -150,11 +157,33 @@ impl WindowElement {
     pub fn user_data(&self) -> &UserDataMap {
         self.0.user_data()
     }
+
+    /// Ends this element's life because its X11 window was unmapped: from
+    /// here on it isn't [`alive`](IsAlive::alive), so it leaves the tiling
+    /// tree, the workspace and the focus like a closed window.
+    ///
+    /// The X11 window itself may live on: apps that close to the tray (Steam)
+    /// only hide it, and `Window::alive` stays true for those. Mapping it
+    /// again makes a new `WindowElement`, so this is never undone.
+    #[cfg(feature = "xwayland")]
+    pub fn mark_withdrawn(&self) {
+        self.user_data().insert_if_missing(Withdrawn::default);
+        self.user_data().get::<Withdrawn>().unwrap().0.set(true);
+    }
+
+    #[cfg(feature = "xwayland")]
+    fn is_withdrawn(&self) -> bool {
+        self.user_data().get::<Withdrawn>().is_some_and(|w| w.0.get())
+    }
 }
 
 impl IsAlive for WindowElement {
     #[inline]
     fn alive(&self) -> bool {
+        #[cfg(feature = "xwayland")]
+        if self.is_withdrawn() {
+            return false;
+        }
         self.0.alive()
     }
 }

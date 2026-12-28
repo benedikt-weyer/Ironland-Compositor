@@ -143,11 +143,14 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
 
     fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
         self.request_redraw();
+        // `all_windows` as well as the space: a window on a hidden workspace
+        // isn't in the space, an override-redirect one is only there.
         let maybe = self
             .space
             .elements()
-            .find(|e| matches!(e.0.x11_surface(), Some(w) if w == &window))
-            .cloned();
+            .cloned()
+            .chain(workspace::all_windows(self))
+            .find(|e| matches!(e.0.x11_surface(), Some(w) if w == &window));
         if let Some(elem) = maybe {
             self.space.unmap_elem(&elem);
             // An unmapped window must not stay the output's fullscreen
@@ -163,6 +166,13 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
                 output.user_data().get::<FullscreenSurface>().unwrap().clear();
                 self.backend_data.reset_buffers(&output);
             }
+            // The X11 window may only be hidden, not destroyed (Steam closes
+            // to the tray this way). Without this it would keep its tile and
+            // be mapped into it again on the next reflow, as an empty gap.
+            // After the fullscreen handling above, since `FullscreenSurface`
+            // forgets windows that aren't alive by itself.
+            elem.mark_withdrawn();
+            tiling::cleanup_dead(self);
         }
         if !window.is_override_redirect() {
             window.set_mapped(false).unwrap();
