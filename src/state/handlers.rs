@@ -712,6 +712,7 @@ impl<BackendData: Backend> crate::permission_prompt::PermissionPromptHandler for
                         frame.fail(smithay::wayland::image_copy_capture::CaptureFailureReason::Unknown);
                     }
                 }
+                self.schedule_toplevel_exports();
                 self.request_redraw();
             }
             crate::permission_prompt::PromptKind::ClipboardHistory => {

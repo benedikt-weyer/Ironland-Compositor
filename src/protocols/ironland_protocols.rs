@@ -178,3 +178,21 @@ pub mod window_activation {
 
     wayland_scanner::generate_server_code!("./protocols/ironland-window-activation-v1.xml");
 }
+
+/// Hyprland's `hyprland-toplevel-export-v1`, the only protocol through which
+/// Quickshell shows single windows (see `crate::toplevel_export`). It refers
+/// to `zwlr_foreign_toplevel_handle_v1`, which comes from wlr-protocols.
+pub mod toplevel_export {
+    use wayland_protocols_wlr::foreign_toplevel::v1::server::*;
+    use wayland_server;
+    use wayland_server::protocol::*;
+
+    pub mod __interfaces {
+        use wayland_protocols_wlr::foreign_toplevel::v1::server::__interfaces::*;
+        use wayland_server::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!("./protocols/hyprland-toplevel-export-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("./protocols/hyprland-toplevel-export-v1.xml");
+}

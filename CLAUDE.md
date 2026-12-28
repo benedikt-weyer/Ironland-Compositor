@@ -71,6 +71,7 @@ Several protocols are custom to this compositor, generated at compile time via `
 
 - `src/protocols/ext_workspace.rs` — server side of `ext-workspace-v1`; a thin read/write projection of `shell::workspace` state, not a second source of truth. `sync()` is the entry point.
 - `src/protocols/foreign_toplevel.rs` — server side of `wlr-foreign-toplevel-management-unstable-v1`; reads window lists from `shell::workspace::all_windows` (deliberately not `state.space.elements()`, which would drop windows on inactive workspaces). `sync()` is the entry point.
+- `src/protocols/toplevel_export.rs` — server side of `hyprland-toplevel-export-v1`, pictures of single windows for the previews in the shell's dock (the only protocol Quickshell's `ScreencopyView` captures a `Toplevel` with). Draws the window into an offscreen buffer (`render_window`, reached through `Backend::export_window`), so covered windows and ones on other workspaces work; at most 480 px per side and about 15 times a second, driven by a timer that only runs while copies wait. Same per-executable permission as `screencopy.rs`; fails while the screen is locked.
 
 These three `sync`/`fire`/`check` entry points (`ext_workspace`, `foreign_toplevel`, `workspace_windows`) intentionally don't diff against previous state before emitting — call all three together after any window/workspace-affecting event, matching the existing call sites.
 

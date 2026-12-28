@@ -248,6 +248,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Sessions/pending frames for the image-copy-capture pipeline; see
     /// `crate::screencopy`.
     pub screencopy: crate::screencopy::ScreencopyState,
+    /// Pictures of single windows, for the shell's previews; see
+    /// `crate::toplevel_export`.
+    pub toplevel_export_state: crate::toplevel_export::ToplevelExportState,
     pub permission_prompt: crate::permission_prompt::PermissionPromptManagerState,
     /// Captured clipboard history and its grant table; see
     /// `crate::clipboard`.
@@ -669,6 +672,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let image_capture_source_state = ImageCaptureSourceState::new();
         let output_capture_source_state = OutputCaptureSourceState::new::<Self>(&dh);
         let image_copy_capture_state = ImageCopyCaptureState::new::<Self>(&dh);
+        // Unrestricted as well, and behind the same permission.
+        let toplevel_export_state = crate::toplevel_export::ToplevelExportState::new::<Self>(&dh);
         // The permission-prompt global stays gated to the privileged
         // capture socket, unlike the above: unrestricted access here would
         // let *any* client pop a spoofed "X wants to Y" system dialog.
@@ -747,6 +752,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             output_capture_source_state,
             image_copy_capture_state,
             screencopy: crate::screencopy::ScreencopyState::default(),
+            toplevel_export_state,
             permission_prompt,
             clipboard_history,
             capture_socket_name,
@@ -1039,6 +1045,13 @@ pub trait Backend {
     fn reset_buffers(&mut self, output: &Output);
     fn early_import(&mut self, surface: &WlSurface);
     fn update_led_state(&mut self, led_state: LedState);
+    /// Draws `window` alone, scaled to `size`, and returns its pixels; see
+    /// [`crate::toplevel_export::render_window`].
+    fn export_window(
+        &mut self,
+        window: &WindowElement,
+        size: smithay::utils::Size<i32, smithay::utils::Physical>,
+    ) -> Option<Vec<u8>>;
     fn apply_output_config(_state: &mut AnvilState<Self>, _old_config: &crate::config::Config)
     where
         Self: Sized,

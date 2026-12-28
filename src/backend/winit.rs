@@ -35,7 +35,7 @@ use smithay::{
         wayland_server::{Display, protocol::wl_surface},
         winit::event_loop::pump_events::PumpStatus,
     },
-    utils::{IsAlive, Logical, Point, Scale, Transform},
+    utils::{IsAlive, Logical, Physical, Point, Scale, Size, Transform},
     wayland::{
         compositor,
         dmabuf::{
@@ -50,7 +50,7 @@ use tracing::{error, info, warn};
 use crate::state::{
     AnvilState, Backend, take_presentation_feedback, update_primary_scanout_output,
 };
-use crate::{drawing::*, render::*, rounded_corners};
+use crate::{drawing::*, render::*, rounded_corners, shell::WindowElement};
 
 pub const OUTPUT_NAME: &str = "winit";
 
@@ -102,6 +102,9 @@ impl Backend for WinitData {
     }
     fn early_import(&mut self, _surface: &wl_surface::WlSurface) {}
     fn update_led_state(&mut self, _led_state: LedState) {}
+    fn export_window(&mut self, window: &WindowElement, size: Size<i32, Physical>) -> Option<Vec<u8>> {
+        crate::toplevel_export::render_window(self.backend.renderer(), window, size)
+    }
 }
 
 pub fn run_winit() {

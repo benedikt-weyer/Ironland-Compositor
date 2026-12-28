@@ -11,6 +11,7 @@ pub mod frame_capture;
 pub mod ironland_protocols;
 pub mod screencopy;
 pub mod shortcuts;
+pub mod toplevel_export;
 pub mod vm_launch;
 pub mod window_activation;
 pub mod workspace_windows;

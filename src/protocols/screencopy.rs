@@ -356,7 +356,7 @@ pub fn fulfill<R>(
 /// by row to account for the two potentially differing strides. Returns
 /// `false` (leaving the buffer untouched) if either is too small for
 /// `width`x`height`.
-fn write_shm_argb8888(buffer: &WlBuffer, src: &[u8], width: u32, height: u32) -> bool {
+pub(crate) fn write_shm_argb8888(buffer: &WlBuffer, src: &[u8], width: u32, height: u32) -> bool {
     let src_stride = width as usize * 4;
     let rows = height as usize;
     if src.len() < src_stride * rows {

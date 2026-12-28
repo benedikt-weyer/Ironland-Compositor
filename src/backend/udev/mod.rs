@@ -287,6 +287,16 @@ impl Backend for UdevData {
         }
     }
 
+    fn export_window(&mut self, window: &WindowElement, size: Size<i32, Physical>) -> Option<Vec<u8>> {
+        // The GPU every client buffer is imported on, see `early_import`.
+        let mut renderer = self
+            .gpus
+            .single_renderer(&self.primary_gpu)
+            .inspect_err(|err| warn!("No renderer to export a window with: {}", err))
+            .ok()?;
+        crate::toplevel_export::render_window(&mut renderer, window, size)
+    }
+
     fn apply_cursor_config(state: &mut AnvilState<Self>) {
         state.backend_data.pointer_image = crate::cursor::Cursor::load(&state.config.cursor);
         // Cached render buffers are keyed off the xcursor `Image` they were

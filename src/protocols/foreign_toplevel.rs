@@ -151,6 +151,13 @@ pub struct ToplevelData {
     window: WindowElement,
 }
 
+impl ToplevelData {
+    /// The window the handle stands for (possibly closed by now).
+    pub fn window(&self) -> &WindowElement {
+        &self.window
+    }
+}
+
 /// Title and app id for `window`, read straight from its role data (or, for
 /// an X11 window, its WM_NAME/WM_CLASS) - never cached, since [`sync`] only
 /// runs at discrete change points anyway.
