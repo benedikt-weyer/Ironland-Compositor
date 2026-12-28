@@ -77,6 +77,7 @@ use super::{
 };
 use crate::{
     ClientState,
+    backend::oom::spawn_app,
     config::VmSettings,
     launcher::{self, DesktopEntry},
     state::{AnvilState, Backend, insert_client_with_identity},
@@ -1096,8 +1097,7 @@ fn spawn_qemu(args: &[String], dir: &Path) -> Result<Child, VmError> {
         .stdout(stdout)
         .stderr(stderr);
     die_with_parent(&mut cmd);
-    cmd.spawn()
-        .map_err(VmError::io("starting qemu-system-x86_64"))
+    spawn_app(&mut cmd).map_err(VmError::io("starting qemu-system-x86_64"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1557,7 +1557,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 // waypipe starts.
                 .process_group(0);
             die_with_parent(&mut cmd);
-            cmd.spawn().map_err(VmError::io("starting waypipe"))
+            spawn_app(&mut cmd).map_err(VmError::io("starting waypipe"))
         });
         match spawned {
             Ok(child) => vm.waypipe = Some(child),

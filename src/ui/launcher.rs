@@ -10,6 +10,8 @@ use std::{
 
 use tracing::{error, info};
 
+use crate::backend::oom::spawn_app;
+
 #[derive(Debug, Clone)]
 pub struct DesktopEntry {
     /// Desktop file id, e.g. "org.mozilla.firefox.desktop". Used for de-duplication.
@@ -270,12 +272,12 @@ pub fn launch<'a>(
         let mut cmd = Command::new(terminal);
         cmd.arg("-e").arg(&program).args(&args);
         apply_envs(&mut cmd, envs);
-        cmd.spawn()
+        spawn_app(&mut cmd)
     } else {
         let mut cmd = Command::new(&program);
         cmd.args(&args);
         apply_envs(&mut cmd, envs);
-        cmd.spawn()
+        spawn_app(&mut cmd)
     }
 }
 
@@ -293,7 +295,7 @@ pub fn launch_command<'a>(
     let mut cmd = Command::new(program);
     cmd.args(args);
     apply_envs(&mut cmd, envs);
-    cmd.spawn()
+    spawn_app(&mut cmd)
 }
 
 /// The command line to run inside a VM guest for `entry`: its `Exec=`

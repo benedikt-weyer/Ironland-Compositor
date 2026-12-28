@@ -79,7 +79,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let mut command = Command::new(&shell);
                 command.arg("-lc").arg(&cmd);
                 self.apply_compositor_envs(&mut command);
-                if let Err(e) = command.spawn() {
+                if let Err(e) = crate::backend::oom::spawn_app(&mut command) {
                     error!(cmd, err = %e, "Failed to start program");
                 }
             }

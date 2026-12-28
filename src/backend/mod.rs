@@ -1,5 +1,6 @@
 //! Runtime backends: nested `winit` (development) and standalone `udev`.
 
+pub mod oom;
 #[cfg(feature = "udev")]
 pub mod session;
 #[cfg(feature = "udev")]

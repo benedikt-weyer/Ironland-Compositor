@@ -207,8 +207,7 @@ impl TorService {
         // Tor drops its privileges and forks nothing, but give it its own
         // group anyway so a stray signal to ours doesn't reach it.
         command.process_group(0);
-        let mut child = command
-            .spawn()
+        let mut child = crate::backend::oom::spawn_app(&mut command)
             .map_err(|e| format!("starting {binary}: {e}"))?;
 
         let bootstrap = self.bootstrap.clone();
