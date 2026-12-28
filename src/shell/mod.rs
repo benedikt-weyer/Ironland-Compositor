@@ -35,7 +35,7 @@ use smithay::{
                 KeyboardInteractivity, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData,
                 WlrLayerShellHandler, WlrLayerShellState,
             },
-            xdg::XdgToplevelSurfaceData,
+            xdg::{PopupSurface, XdgToplevelSurfaceData},
         },
     },
 };
@@ -324,6 +324,12 @@ impl<BackendData: Backend> WlrLayerShellHandler for AnvilState<BackendData> {
         };
         let mut map = layer_map_for_output(&output);
         map.map_layer(&LayerSurface::new(surface, namespace)).unwrap();
+    }
+
+    fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
+        // Only now is it known whose popup it is: `XdgShellHandler::new_popup`
+        // ran before it had a parent.
+        self.unconstrain_popup(&popup);
     }
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {

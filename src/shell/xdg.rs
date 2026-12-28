@@ -18,7 +18,7 @@ use smithay::{
             protocol::{wl_output, wl_seat, wl_surface::WlSurface},
         },
     },
-    utils::{Logical, Point, Serial},
+    utils::{Logical, Point, Rectangle, Serial},
     wayland::{
         compositor::{self, with_states},
         seat::WaylandFocus,
@@ -768,11 +768,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         true
     }
 
-    fn unconstrain_popup(&self, popup: &PopupSurface) {
+    /// Moves `popup` onto the screen as far as its positioner allows.
+    pub(super) fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
             return;
         };
         let Some(window) = self.window_for_surface(&root) else {
+            self.unconstrain_layer_popup(popup, &root);
             return;
         };
 
@@ -798,6 +800,25 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
         target.loc -= window_geo.loc;
 
+        popup.with_pending_state(|state| {
+            state.geometry = state.positioner.get_unconstrained_geometry(target);
+        });
+    }
+
+    /// [`Self::unconstrain_popup`] for a popup of the layer surface `root`
+    /// (e.g. the shell's dock), which stays on that surface's output.
+    fn unconstrain_layer_popup(&self, popup: &PopupSurface, root: &WlSurface) {
+        let Some(mut target) = self.space.outputs().find_map(|output| {
+            let map = layer_map_for_output(output);
+            let layer = map.layer_for_surface(root, WindowSurfaceType::TOPLEVEL)?;
+            // Relative to the output, like the layer's own geometry.
+            let mut target = Rectangle::from_size(self.space.output_geometry(output)?.size);
+            target.loc -= map.layer_geometry(layer)?.loc;
+            Some(target)
+        }) else {
+            return;
+        };
+        target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
