@@ -1364,7 +1364,7 @@ pub fn cleanup_dead<BackendData: Backend>(state: &mut AnvilState<BackendData>) -
         match fallback.as_ref().and_then(|(_, _, w)| w.clone()).filter(|w| w.alive()) {
             Some(target) => raise_and_focus(state, &target),
             None => match fallback {
-                Some((output, idx, _)) => crate::shell::workspace::focus_first_in_workspace(state, &output, idx),
+                Some((output, _, _)) => crate::shell::workspace::focus_most_recent(state, &[output]),
                 None => {
                     if let Some(keyboard) = state.seat.get_keyboard() {
                         let serial = SERIAL_COUNTER.next_serial();
@@ -1432,7 +1432,7 @@ fn focus_on_output<BackendData: Backend>(
     match target {
         Some(window) => raise_and_focus(state, &window),
         None => {
-            crate::shell::workspace::focus_first_in_workspace(state, output, idx);
+            crate::shell::workspace::focus_most_recent(state, std::slice::from_ref(output));
             if current_focused_window(state).is_none()
                 && let Some(geo) = state.space.output_geometry(output)
             {

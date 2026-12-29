@@ -23,7 +23,7 @@
 //!   workspaces are pruned back down again automatically (GNOME-style).
 //!   Otherwise the workspace count is fixed.
 
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
 use std::time::{Duration, Instant};
 
 use smithay::{
@@ -55,6 +55,9 @@ struct WindowHome {
     /// Whether this window was the output's fullscreen surface at the last
     /// time its workspace was hidden - restored by [`show_workspace`].
     fullscreen: RefCell<bool>,
+    /// When this window last received keyboard focus, `None` if it never
+    /// did. [`focus_most_recent`] goes by it.
+    focused_at: Cell<Option<Instant>>,
 }
 
 impl WindowHome {
@@ -225,8 +228,7 @@ pub(crate) fn park_output<B: Backend>(state: &mut AnvilState<B>, output: &Output
         let other = state.space.outputs().find(|o| *o != output).cloned();
         match other {
             Some(other) => {
-                let active = WorkspaceState::get(&other).active();
-                focus_first_in_workspace(state, &other, active);
+                focus_most_recent(state, &[other]);
             }
             None => {
                 if let Some(keyboard) = state.seat.get_keyboard() {
@@ -304,7 +306,7 @@ pub(crate) fn restore_output<B: Backend>(state: &mut AnvilState<B>, output: &Out
     show_workspace(state, output, idx);
 
     if tiling::current_focused_window(state).is_none() {
-        focus_first_in_workspace(state, output, idx);
+        focus_most_recent(state, std::slice::from_ref(output));
     }
 }
 
@@ -353,17 +355,21 @@ pub fn apply_config<B: Backend>(state: &mut AnvilState<B>) {
         .find(|output| is_combined(&state.config, output))
         .map(|output| WorkspaceState::get(output).active().min(count - 1))
         .unwrap_or(0);
+    let mut switched = Vec::new();
     for output in &outputs {
         let target = if is_combined(&state.config, output) {
             combined_active
         } else {
             WorkspaceState::get(output).active().min(count - 1)
         };
-        set_active(state, output, target);
+        if set_active(state, output, target) {
+            switched.push(output.clone());
+        }
         // `set_active` returns early if the index was already right; make
         // sure a reduced destination workspace is reflowed either way.
         tiling::apply_layout(state, output);
     }
+    refocus_if_hidden(state, &switched);
 }
 
 /// After monitors were attached to the combined switching again (their
@@ -382,21 +388,25 @@ pub(crate) fn rejoin_groups<B: Backend>(state: &mut AnvilState<B>, old_config: &
     };
     let active = WorkspaceState::get(leader).active();
 
-    let focused = tiling::current_focused_window(state);
-    let mut switched = false;
-    for output in &joined {
-        if WorkspaceState::get(output).active() != active {
-            set_active(state, output, active);
-            switched = true;
-        }
+    let switched: Vec<Output> = joined
+        .into_iter()
+        .filter(|output| set_active(state, output, active))
+        .collect();
+    refocus_if_hidden(state, &switched);
+}
+
+/// After a settings change switched the workspaces of `switched`: moves the
+/// keyboard focus there, but only if the focused window got hidden by it. A
+/// settings change shouldn't take the focus from a window that is still there.
+fn refocus_if_hidden<B: Backend>(state: &mut AnvilState<B>, switched: &[Output]) {
+    if switched.is_empty() {
+        return;
     }
-    // Switching focuses a window on the switched monitor; a settings change
-    // shouldn't take the focus from a window that is still there.
-    if switched
-        && let Some(window) = focused
-        && window_home(&window).is_some_and(|(output, idx)| WorkspaceState::get(&output).active() == idx)
-    {
-        tiling::raise_and_focus(state, &window);
+    let still_visible = tiling::current_focused_window(state)
+        .and_then(|window| window_home(&window))
+        .is_some_and(|(output, idx)| WorkspaceState::get(&output).active() == idx);
+    if !still_visible {
+        focus_most_recent(state, switched);
     }
 }
 
@@ -886,19 +896,46 @@ fn ease_out_cubic(t: f32) -> f32 {
     f * f * f + 1.0
 }
 
-pub(crate) fn focus_first_in_workspace<B: Backend>(state: &mut AnvilState<B>, output: &Output, idx: usize) {
-    let candidate = tiling::TilingState::tree(output, idx)
-        .windows()
-        .into_iter()
-        .find(|w| w.alive())
-        .or_else(|| {
-            WorkspaceState::get(output)
-                .floating_at(idx)
-                .into_iter()
-                .find(|w| w.alive())
-        });
+/// Remembers that `window` just received the keyboard focus, for
+/// [`focus_most_recent`]. Called from `SeatHandler::focus_changed`, so it
+/// covers every way a window gets focused - and must not touch the keyboard,
+/// whose lock is held there.
+pub(crate) fn note_focused(window: &WindowElement) {
+    WindowHome::get(window).focused_at.set(Some(Instant::now()));
+}
 
-    match candidate {
+/// The candidate focused last, or the first one if none ever was.
+fn most_recent<T>(candidates: Vec<(Option<Instant>, T)>) -> Option<T> {
+    // `max_by_key` returns the last of several equal ones, hence `rev`.
+    candidates
+        .into_iter()
+        .rev()
+        .max_by_key(|(focused_at, _)| *focused_at)
+        .map(|(_, candidate)| candidate)
+}
+
+/// Focuses the window that had the keyboard focus last among those on the
+/// active workspaces of `outputs`, or nothing if they are all empty. This is
+/// what brings the focus back to where it was when returning to a workspace.
+///
+/// Monitors that switch together have to be passed together: focusing one
+/// after the other would leave the focus on whichever came last.
+pub(crate) fn focus_most_recent<B: Backend>(state: &mut AnvilState<B>, outputs: &[Output]) {
+    let mut candidates = Vec::new();
+    for output in outputs {
+        let ws = WorkspaceState::get(output);
+        let idx = ws.active();
+        let windows = tiling::TilingState::tree(output, idx).windows();
+        candidates.extend(
+            windows
+                .into_iter()
+                .chain(ws.floating_at(idx))
+                .filter(|w| w.alive())
+                .map(|w| (WindowHome::get(&w).focused_at.get(), w)),
+        );
+    }
+
+    match most_recent(candidates) {
         Some(window) => tiling::raise_and_focus(state, &window),
         None => {
             if let Some(keyboard) = state.seat.get_keyboard() {
@@ -928,10 +965,13 @@ fn prune_trailing_empty(output: &Output) {
     *ws.count.borrow_mut() = count;
 }
 
-fn set_active<B: Backend>(state: &mut AnvilState<B>, output: &Output, new_idx: usize) {
+/// Shows workspace `new_idx` on `output` instead of the current one. Returns
+/// whether that was a change. The keyboard focus is left alone: the caller
+/// moves it once every output has switched (see [`focus_most_recent`]).
+fn set_active<B: Backend>(state: &mut AnvilState<B>, output: &Output, new_idx: usize) -> bool {
     let old_idx = WorkspaceState::get(output).active();
     if old_idx == new_idx {
-        return;
+        return false;
     }
 
     let ws = WorkspaceState::get(output);
@@ -947,10 +987,23 @@ fn set_active<B: Backend>(state: &mut AnvilState<B>, output: &Output, new_idx: u
         hide_workspace(state, output, old_idx);
         show_workspace(state, output, new_idx);
     }
-    focus_first_in_workspace(state, output, new_idx);
 
     if state.config.workspaces.dynamic {
         prune_trailing_empty(output);
+    }
+    true
+}
+
+/// Switches `output` and every output of its [`switch_group`] to workspace
+/// `idx`, and focuses the window there that was focused last.
+fn switch_group_to<B: Backend>(state: &mut AnvilState<B>, output: &Output, idx: usize) {
+    let outputs = switch_group(&state.config, &state.space, output);
+    let mut switched = false;
+    for o in &outputs {
+        switched |= set_active(state, o, idx);
+    }
+    if switched {
+        focus_most_recent(state, &outputs);
     }
 }
 
@@ -973,11 +1026,7 @@ pub fn switch_workspace<B: Backend>(state: &mut AnvilState<B>, output: &Output, 
         return;
     };
 
-    let outputs = switch_group(&state.config, &state.space, output);
-    for o in &outputs {
-        set_active(state, o, new_idx);
-    }
-
+    switch_group_to(state, output, new_idx);
     show_overlay(state);
 }
 
@@ -986,7 +1035,8 @@ pub fn switch_workspace<B: Backend>(state: &mut AnvilState<B>, output: &Output, 
 /// would go out of bounds. If `follow` is true, the active workspace
 /// switches to the window's new one (see [`set_active`]), applying the same
 /// `Combined`-mode fan-out as [`switch_workspace`]; otherwise the active
-/// workspace stays put and focus returns to whatever else is left there.
+/// workspace stays put and focus returns to the window focused last among
+/// those left there.
 pub fn move_focused_window<B: Backend>(state: &mut AnvilState<B>, delta: i32, follow: bool) {
     let Some(window) = tiling::current_focused_window(state) else {
         return;
@@ -1049,17 +1099,11 @@ pub fn move_focused_window<B: Backend>(state: &mut AnvilState<B>, delta: i32, fo
         for o in &outputs {
             set_active(state, o, target_idx);
         }
-        // In `Combined` mode `set_active` runs once per output, and each run
-        // ends in `focus_first_in_workspace`. Every output other than the
-        // window's own has an empty workspace at `target_idx` (a brand new
-        // one, with dynamic workspaces), so its run clears keyboard focus
-        // entirely - leaving no window focused. Refocus the moved window
-        // last, so nothing after it can take focus away again.
         if window.alive() {
             tiling::raise_and_focus(state, &window);
         }
     } else {
-        focus_first_in_workspace(state, &output, active);
+        focus_most_recent(state, std::slice::from_ref(&output));
         if state.config.workspaces.dynamic {
             prune_trailing_empty(&output);
         }
@@ -1284,7 +1328,7 @@ pub(crate) fn move_window_to<B: Backend>(
     if target_visible && window.alive() {
         tiling::raise_and_focus_no_warp(state, window);
     } else if was_focused {
-        focus_first_in_workspace(state, &source, WorkspaceState::get(&source).active());
+        focus_most_recent(state, std::slice::from_ref(&source));
     }
 
     if dynamic {
@@ -1396,10 +1440,7 @@ pub(crate) fn overview_snapshot<B: Backend>(state: &AnvilState<B>) -> Vec<Overvi
 /// [`switch_workspace`]/[`move_focused_window`] this doesn't validate it
 /// against `count`/`dynamic` first.
 pub fn activate_workspace<B: Backend>(state: &mut AnvilState<B>, output: &Output, idx: usize) {
-    let outputs = switch_group(&state.config, &state.space, output);
-    for o in &outputs {
-        set_active(state, o, idx);
-    }
+    switch_group_to(state, output, idx);
     show_overlay(state);
 }
 
@@ -1568,6 +1609,26 @@ mod tests {
         assert_eq!(WorkspaceState::get(&outputs[2]).active(), 1);
         init_output(&config, &space, &outputs[0]);
         assert_eq!(WorkspaceState::get(&outputs[0]).active(), 0);
+    }
+
+    #[test]
+    fn the_window_focused_last_gets_the_focus_back() {
+        let first = Instant::now();
+        let later = first + Duration::from_secs(1);
+        assert_eq!(
+            most_recent(vec![(None, "a"), (Some(first), "b"), (Some(later), "c"), (None, "d")]),
+            Some("c")
+        );
+        assert_eq!(
+            most_recent(vec![(Some(later), "a"), (Some(first), "b")]),
+            Some("a")
+        );
+    }
+
+    #[test]
+    fn the_first_window_gets_the_focus_if_none_ever_had_it() {
+        assert_eq!(most_recent(vec![(None, "a"), (None, "b")]), Some("a"));
+        assert_eq!(most_recent::<&str>(vec![]), None);
     }
 
     #[test]

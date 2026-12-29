@@ -283,6 +283,10 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
+        if let Some(KeyboardFocusTarget::Window(window)) = target {
+            crate::shell::workspace::note_focused(&WindowElement(window.clone()));
+        }
+
         let dh = &self.display_handle;
 
         let wl_surface = target.and_then(WaylandFocus::wl_surface);
